@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -94,6 +95,53 @@ type config struct {
 	writer     io.Writer
 }
 
+type membershipView struct {
+	IA            addr.IA
+	Core          bool
+	Issuing       bool
+	Voting        bool
+	Authoritative bool
+	CA            addr.IA
+}
+
+func membershipViews(base addr.IA, baseAttrs PrivateISDMembershipAttrs, priv []PrivateISDMembership, baseCA addr.IA) []membershipView {
+	views := make([]membershipView, 0, len(priv)+1)
+	views = append(views, membershipView{
+		IA:            base,
+		Core:          baseAttrs.Core,
+		Issuing:       baseAttrs.Issuing,
+		Voting:        baseAttrs.Voting,
+		Authoritative: baseAttrs.Authoritative,
+		CA:            baseCA,
+	})
+	for _, p := range priv {
+		ia, err := addr.IAFrom(p.ISD, base.AS())
+		if err != nil {
+			panic(fmt.Sprintf("creating IA from ISD %d and AS %s: %v", p.ISD, base.AS(), err))
+		}
+		ca := baseCA
+		if !p.CertIssuer.IsZero() {
+			ca = p.CertIssuer
+		}
+		views = append(views, membershipView{
+			IA:            ia,
+			Core:          p.Core,
+			Issuing:       p.Issuing,
+			Voting:        p.Voting,
+			Authoritative: p.Authoritative,
+			CA:            ca,
+		})
+	}
+	return views
+}
+
+type PrivateISDMembershipAttrs struct {
+	Core          bool
+	Issuing       bool
+	Voting        bool
+	Authoritative bool
+}
+
 func testcrypto(
 	topo string,
 	outDir string,
@@ -151,52 +199,55 @@ func testcrypto(
 
 func createVoters(cfg config) error {
 	for ia, d := range cfg.topo.ASes {
-		if !d.Voting {
-			continue
-		}
-		fmt.Fprintf(cfg.writer, "Generate sensitive and regular voting certificate for %s\n", ia)
-		votingDir := cryptoVotingDir(ia, cfg.out)
+		baseAttrs := cfg.topo.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			if !view.Voting {
+				continue
+			}
+			fmt.Fprintf(cfg.writer, "Generate sensitive and regular voting certificate for %s\n", view.IA)
+			votingDir := cryptoVotingDir(view.IA, cfg.out)
 
-		cmd := certs.Cmd(command.StringPather("certificate"))
-		cmd.SetArgs([]string{
-			"create",
-			filepath.Join(votingDir, "sensitive.tmpl"),
-			filepath.Join(votingDir, sensitiveCertName(ia)),
-			filepath.Join(votingDir, "sensitive-voting.key"),
-			"--profile=sensitive-voting",
-			"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
-			"--not-after=730d",
-		})
-		if err := cmd.Execute(); err != nil {
-			return err
-		}
-		err := copyFile(
-			filepath.Join(votingDir, "sensitive-voting.crt"),
-			filepath.Join(votingDir, sensitiveCertName(ia)),
-		)
-		if err != nil {
-			return err
-		}
+			cmd := certs.Cmd(command.StringPather("certificate"))
+			cmd.SetArgs([]string{
+				"create",
+				sensitiveVotingTemplatePath(view.IA, cfg.out),
+				filepath.Join(votingDir, sensitiveCertName(view.IA)),
+				filepath.Join(votingDir, "sensitive-voting.key"),
+				"--profile=sensitive-voting",
+				"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
+				"--not-after=730d",
+			})
+			if err := cmd.Execute(); err != nil {
+				return err
+			}
+			err := copyFile(
+				filepath.Join(votingDir, "sensitive-voting.crt"),
+				filepath.Join(votingDir, sensitiveCertName(view.IA)),
+			)
+			if err != nil {
+				return err
+			}
 
-		cmd = certs.Cmd(command.StringPather("certificate"))
-		cmd.SetArgs([]string{
-			"create",
-			filepath.Join(votingDir, "regular.tmpl"),
-			filepath.Join(votingDir, regularCertName(ia)),
-			filepath.Join(votingDir, "regular-voting.key"),
-			"--profile=regular-voting",
-			"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
-			"--not-after=730d",
-		})
-		if err := cmd.Execute(); err != nil {
-			return err
-		}
-		err = copyFile(
-			filepath.Join(votingDir, "regular-voting.crt"),
-			filepath.Join(votingDir, regularCertName(ia)),
-		)
-		if err != nil {
-			return err
+			cmd = certs.Cmd(command.StringPather("certificate"))
+			cmd.SetArgs([]string{
+				"create",
+				regularVotingTemplatePath(view.IA, cfg.out),
+				filepath.Join(votingDir, regularCertName(view.IA)),
+				filepath.Join(votingDir, "regular-voting.key"),
+				"--profile=regular-voting",
+				"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
+				"--not-after=730d",
+			})
+			if err := cmd.Execute(); err != nil {
+				return err
+			}
+			err = copyFile(
+				filepath.Join(votingDir, "regular-voting.crt"),
+				filepath.Join(votingDir, regularCertName(view.IA)),
+			)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -204,44 +255,47 @@ func createVoters(cfg config) error {
 
 func createCAs(cfg config) error {
 	for ia, d := range cfg.topo.ASes {
-		if !d.Issuing {
-			continue
-		}
-		fmt.Fprintf(cfg.writer, "Generate CP Root and CP CA certificate for %s\n", ia)
-		caDir := cryptoCADir(ia, cfg.out)
+		baseAttrs := cfg.topo.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			if !view.Issuing {
+				continue
+			}
+			fmt.Fprintf(cfg.writer, "Generate CP Root and CP CA certificate for %s\n", view.IA)
+			caDir := cryptoCADir(view.IA, cfg.out)
 
-		cmd := certs.Cmd(command.StringPather("certificate"))
-		args := []string{
-			"create",
-			filepath.Join(caDir, "cp-root.tmpl"),
-			filepath.Join(caDir, rootCertName(ia)),
-			filepath.Join(caDir, "cp-root.key"),
-			"--profile=cp-root",
-			"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
-			"--not-after=730d",
-		}
-		if d.EKUAny {
-			args = append(args, "--eku-any")
-		}
-		cmd.SetArgs(args)
-		if err := cmd.Execute(); err != nil {
-			return err
-		}
+			cmd := certs.Cmd(command.StringPather("certificate"))
+			args := []string{
+				"create",
+				cpRootTemplatePath(view.IA, cfg.out),
+				filepath.Join(caDir, rootCertName(view.IA)),
+				filepath.Join(caDir, "cp-root.key"),
+				"--profile=cp-root",
+				"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
+				"--not-after=730d",
+			}
+			if d.EKUAny {
+				args = append(args, "--eku-any")
+			}
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				return err
+			}
 
-		cmd = certs.Cmd(command.StringPather("certificate"))
-		cmd.SetArgs([]string{
-			"create",
-			filepath.Join(caDir, "cp-ca.tmpl"),
-			filepath.Join(caDir, caCertName(ia)),
-			filepath.Join(caDir, "cp-ca.key"),
-			"--profile=cp-ca",
-			"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
-			"--not-after=700d",
-			"--ca=" + filepath.Join(caDir, rootCertName(ia)),
-			"--ca-key=" + filepath.Join(caDir, "cp-root.key"),
-		})
-		if err := cmd.Execute(); err != nil {
-			return err
+			cmd = certs.Cmd(command.StringPather("certificate"))
+			cmd.SetArgs([]string{
+				"create",
+				cpCATemplatePath(view.IA, cfg.out),
+				filepath.Join(caDir, caCertName(view.IA)),
+				filepath.Join(caDir, "cp-ca.key"),
+				"--profile=cp-ca",
+				"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
+				"--not-after=700d",
+				"--ca=" + filepath.Join(caDir, rootCertName(view.IA)),
+				"--ca-key=" + filepath.Join(caDir, "cp-root.key"),
+			})
+			if err := cmd.Execute(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -249,26 +303,40 @@ func createCAs(cfg config) error {
 
 func createASes(cfg config) error {
 	for ia, d := range cfg.topo.ASes {
-		ca := d.CA
-		fmt.Fprintf(cfg.writer, "Generate CP AS certificate for %s issued by %s\n", ia, ca)
-		caDir := cryptoCADir(ca, cfg.out)
-		asDir := cryptoASDir(ia, cfg.out)
+		baseAttrs := cfg.topo.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			ca := view.CA
+			fmt.Fprintf(cfg.writer, "Generate CP AS certificate for %s issued by %s\n", view.IA, ca)
+			caDir := cryptoCADir(ca, cfg.out)
+			asDir := cryptoASDir(view.IA, cfg.out)
 
-		cmd := certs.Cmd(command.StringPather("certificate"))
-		cmd.SetArgs([]string{
-			"create",
-			filepath.Join(asDir, "cp-as.tmpl"),
-			filepath.Join(asDir, chainName(ia)),
-			filepath.Join(asDir, "cp-as.key"),
-			"--profile=cp-as",
-			"--not-before=" + strconv.Itoa(int(cfg.now.Unix())),
-			"--not-after=" + util.FmtDuration(cfg.asValidity),
-			"--ca=" + filepath.Join(caDir, caCertName(ca)),
-			"--ca-key=" + filepath.Join(caDir, "cp-ca.key"),
-			"--bundle",
-		})
-		if err := cmd.Execute(); err != nil {
-			return err
+			keyPath := filepath.Join(asDir, "cp-as.key")
+			args := []string{
+				"create",
+				cpASTemplatePath(view.IA, cfg.out),
+				filepath.Join(asDir, chainName(view.IA)),
+			}
+			if _, err := os.Stat(keyPath); err == nil {
+				args = append(args, "--key", keyPath)
+			} else if errors.Is(err, os.ErrNotExist) {
+				args = append(args, keyPath)
+			} else if err != nil {
+				return err
+			}
+			args = append(args,
+				"--profile=cp-as",
+				"--not-before="+strconv.Itoa(int(cfg.now.Unix())),
+				"--not-after="+util.FmtDuration(cfg.asValidity),
+				"--ca="+filepath.Join(caDir, caCertName(ca)),
+				"--ca-key="+filepath.Join(caDir, "cp-ca.key"),
+				"--bundle",
+			)
+
+			cmd := certs.Cmd(command.StringPather("certificate"))
+			cmd.SetArgs(args)
+			if err := cmd.Execute(); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -281,50 +349,75 @@ type voterInfo struct {
 	regularCert   *x509.Certificate
 }
 
+type trcRoleSet struct {
+	authoritatives map[addr.AS]struct{}
+	cores          map[addr.AS]struct{}
+	voters         map[addr.IA]struct{}
+	certFiles      map[string]struct{}
+}
+
+func newTRCRoleSet() *trcRoleSet {
+	return &trcRoleSet{
+		authoritatives: map[addr.AS]struct{}{},
+		cores:          map[addr.AS]struct{}{},
+		voters:         map[addr.IA]struct{}{},
+		certFiles:      map[string]struct{}{},
+	}
+}
+
+func (s *trcRoleSet) addAuthoritative(as addr.AS) { s.authoritatives[as] = struct{}{} }
+func (s *trcRoleSet) addCore(as addr.AS)          { s.cores[as] = struct{}{} }
+func (s *trcRoleSet) addVoter(ia addr.IA)         { s.voters[ia] = struct{}{} }
+func (s *trcRoleSet) addCert(path string)         { s.certFiles[path] = struct{}{} }
+
 func createTRCs(cfg config) error {
-	authoritatives := make(map[addr.ISD][]addr.AS)
-	cores := make(map[addr.ISD][]addr.AS)
-	issuers := make(map[addr.ISD][]addr.IA)
-	voters := make(map[addr.ISD][]addr.IA)
-	certFiles := make(map[addr.ISD][]string)
-	isds := make(map[addr.ISD]struct{})
+	roleSets := make(map[addr.ISD]*trcRoleSet)
+	ensureRoleSet := func(isd addr.ISD) *trcRoleSet {
+		set, ok := roleSets[isd]
+		if !ok {
+			set = newTRCRoleSet()
+			roleSets[isd] = set
+		}
+		return set
+	}
+
 	for ia, d := range cfg.topo.ASes {
-		isds[ia.ISD()] = struct{}{}
-		if d.Authoritative {
-			authoritatives[ia.ISD()] = append(authoritatives[ia.ISD()], ia.AS())
-		}
-		if d.Core {
-			cores[ia.ISD()] = append(cores[ia.ISD()], ia.AS())
-		}
-		if d.Issuing {
-			issuers[ia.ISD()] = append(issuers[ia.ISD()], ia)
-			certFiles[ia.ISD()] = append(certFiles[ia.ISD()],
-				filepath.Join(cryptoCADir(ia, cfg.out), rootCertName(ia)))
-		}
-		if d.Voting {
-			voters[ia.ISD()] = append(voters[ia.ISD()], ia)
-			certFiles[ia.ISD()] = append(certFiles[ia.ISD()],
-				filepath.Join(cryptoVotingDir(ia, cfg.out), regularCertName(ia)),
-				filepath.Join(cryptoVotingDir(ia, cfg.out), sensitiveCertName(ia)),
-			)
+		baseAttrs := cfg.topo.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			set := ensureRoleSet(view.IA.ISD())
+			if view.Authoritative {
+				set.addAuthoritative(ia.AS())
+			}
+			if view.Core {
+				set.addCore(ia.AS())
+			}
+			if view.Issuing {
+				set.addCert(filepath.Join(cryptoCADir(view.CA, cfg.out), rootCertName(view.CA)))
+			}
+			if view.Voting {
+				set.addVoter(view.IA)
+				set.addCert(filepath.Join(cryptoVotingDir(view.IA, cfg.out), regularCertName(view.IA)))
+				set.addCert(filepath.Join(cryptoVotingDir(view.IA, cfg.out), sensitiveCertName(view.IA)))
+			}
 		}
 	}
-	for isd := range isds {
+
+	for isd, set := range roleSets {
+		voterList := sortIASet(set.voters)
 		trcConf := conf.TRC{
 			ISD:           isd,
 			Description:   fmt.Sprintf("Testcrypto TRC for ISD %d", isd),
 			SerialVersion: 1,
 			BaseVersion:   1,
-			VotingQuorum:  uint8(len(voters[isd])/2 + 1),
+			VotingQuorum:  uint8(len(voterList)/2 + 1),
 			Validity: conf.Validity{
 				NotBefore: conf.Time(cfg.now.UTC()),
 				Validity:  util.DurWrap{Duration: 450 * 24 * time.Hour},
 			},
-			CoreASes:          cores[isd],
-			AuthoritativeASes: authoritatives[isd],
-			CertificateFiles:  certFiles[isd],
+			CoreASes:          sortASSet(set.cores),
+			AuthoritativeASes: sortASSet(set.authoritatives),
+			CertificateFiles:  sortStringSet(set.certFiles),
 		}
-		sort.Strings(trcConf.CertificateFiles)
 		trc, err := trcs.CreatePayload(trcConf, nil)
 		if err != nil {
 			return serrors.Wrap("creating TRC payload", err, "isd", isd)
@@ -334,8 +427,8 @@ func createTRCs(cfg config) error {
 			return serrors.Wrap("encoding TRC payload", err, "isd", isd)
 		}
 
-		parts := make(map[string]cppki.SignedTRC, len(voters[isd])*2)
-		for _, voter := range voters[isd] {
+		parts := make(map[string]cppki.SignedTRC, len(voterList)*2)
+		for _, voter := range voterList {
 			voterInfo, err := loadVoterInfo(voter, cryptoVotingDir(voter, cfg.out))
 			if err != nil {
 				return err
@@ -411,45 +504,80 @@ func signPayload(pld []byte, key crypto.Signer, cert *x509.Certificate) (cppki.S
 	return cppki.DecodeSignedTRC(signedPld)
 }
 
+func sortASSet(set map[addr.AS]struct{}) []addr.AS {
+	res := make([]addr.AS, 0, len(set))
+	for as := range set {
+		res = append(res, as)
+	}
+	sort.Slice(res, func(i, j int) bool { return res[i] < res[j] })
+	return res
+}
+
+func sortIASet(set map[addr.IA]struct{}) []addr.IA {
+	res := make([]addr.IA, 0, len(set))
+	for ia := range set {
+		res = append(res, ia)
+	}
+	sort.Slice(res, func(i, j int) bool { return uint64(res[i]) < uint64(res[j]) })
+	return res
+}
+
+func sortStringSet(set map[string]struct{}) []string {
+	res := make([]string, 0, len(set))
+	for s := range set {
+		res = append(res, s)
+	}
+	sort.Strings(res)
+	return res
+}
+
 func setupTemplates(cfg config) error {
 	for ia, d := range cfg.topo.ASes {
-		files := map[string]certs.SubjectVars{
-			filepath.Join(cryptoASDir(ia, cfg.out), "cp-as.tmpl"): {
-				IA:         ia,
-				CommonName: ia.String() + " AS Certificate",
-			},
-		}
-		if d.Issuing {
-			files[filepath.Join(cryptoCADir(ia, cfg.out), "cp-root.tmpl")] = certs.SubjectVars{
-				IA:         ia,
-				CommonName: ia.String() + " Root Certificate - GEN I",
+		baseAttrs := cfg.topo.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			entries := map[string]certs.SubjectVars{
+				cpASTemplatePath(view.IA, cfg.out): {
+					IA:         view.IA,
+					CommonName: view.IA.String() + " AS Certificate",
+				},
 			}
-			files[filepath.Join(cryptoCADir(ia, cfg.out), "cp-ca.tmpl")] = certs.SubjectVars{
-				IA:         ia,
-				CommonName: fmt.Sprintf("%s CA Certificate - GEN I %d.1", ia, time.Now().Year()),
-			}
-		}
-		if d.Voting {
-			files[filepath.Join(cryptoVotingDir(ia, cfg.out), "regular.tmpl")] = certs.SubjectVars{
-				IA:         ia,
-				CommonName: ia.String() + " Regular Voting Certificate",
-			}
-			files[filepath.Join(cryptoVotingDir(ia, cfg.out), "sensitive.tmpl")] =
-				certs.SubjectVars{
-					IA:         ia,
-					CommonName: ia.String() + " Sensitive Voting Certificate",
+			if view.Issuing {
+				entries[cpRootTemplatePath(view.IA, cfg.out)] = certs.SubjectVars{
+					IA:         view.IA,
+					CommonName: view.IA.String() + " Root Certificate - GEN I",
 				}
-		}
-		for fn, tmpl := range files {
-			file, err := os.Create(fn)
-			if err != nil {
-				return err
+				entries[cpCATemplatePath(view.IA, cfg.out)] = certs.SubjectVars{
+					IA:         view.IA,
+					CommonName: fmt.Sprintf("%s CA Certificate - GEN I %d.1", view.IA, time.Now().Year()),
+				}
 			}
-			defer file.Close()
-			enc := json.NewEncoder(file)
-			enc.SetIndent("", "    ")
-			if err := enc.Encode(tmpl); err != nil {
-				return err
+			if view.Voting {
+				entries[regularVotingTemplatePath(view.IA, cfg.out)] = certs.SubjectVars{
+					IA:         view.IA,
+					CommonName: view.IA.String() + " Regular Voting Certificate",
+				}
+				entries[sensitiveVotingTemplatePath(view.IA, cfg.out)] = certs.SubjectVars{
+					IA:         view.IA,
+					CommonName: view.IA.String() + " Sensitive Voting Certificate",
+				}
+			}
+			for fn, tmpl := range entries {
+				if err := os.MkdirAll(filepath.Dir(fn), 0o755); err != nil {
+					return err
+				}
+				file, err := os.Create(fn)
+				if err != nil {
+					return err
+				}
+				enc := json.NewEncoder(file)
+				enc.SetIndent("", "    ")
+				if err := enc.Encode(tmpl); err != nil {
+					file.Close()
+					return err
+				}
+				if err := file.Close(); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -458,23 +586,26 @@ func setupTemplates(cfg config) error {
 
 func prepareDirectories(t topo, out outConfig) error {
 	for ia, d := range t.ASes {
-		dirs := []string{
-			trcDir(ia.ISD(), out),
-			keyDir(ia, out),
-			certDir(ia, out),
-			cryptoASDir(ia, out),
-			filepath.Join(out.base, "trcs"),
-			filepath.Join(out.base, "certs"),
-		}
-		if d.Issuing {
-			dirs = append(dirs, cryptoCADir(ia, out))
-		}
-		if d.Voting {
-			dirs = append(dirs, cryptoVotingDir(ia, out))
-		}
-		for _, dir := range dirs {
-			if err := os.MkdirAll(dir, 0755); err != nil {
-				return err
+		baseAttrs := t.baseAttrs(ia)
+		for _, view := range membershipViews(ia, baseAttrs, d.PrivateISDs, d.CA) {
+			dirs := []string{
+				trcDir(view.IA.ISD(), out),
+				keyDir(view.IA, out),
+				certDir(view.IA, out),
+				cryptoASDir(view.IA, out),
+				filepath.Join(out.base, "trcs"),
+				filepath.Join(out.base, "certs"),
+			}
+			if view.Issuing {
+				dirs = append(dirs, cryptoCADir(view.IA, out))
+			}
+			if view.Voting {
+				dirs = append(dirs, cryptoVotingDir(view.IA, out))
+			}
+			for _, dir := range dirs {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -610,6 +741,26 @@ func cryptoCADir(ia addr.IA, out outConfig) string {
 
 func cryptoVotingDir(ia addr.IA, out outConfig) string {
 	return filepath.Join(out.AS(ia), "crypto", "voting")
+}
+
+func cpASTemplatePath(ia addr.IA, out outConfig) string {
+	return filepath.Join(cryptoASDir(ia, out), fmt.Sprintf("cp-as.%s.tmpl", fmtIA(ia)))
+}
+
+func cpRootTemplatePath(ia addr.IA, out outConfig) string {
+	return filepath.Join(cryptoCADir(ia, out), fmt.Sprintf("cp-root.%s.tmpl", fmtIA(ia)))
+}
+
+func cpCATemplatePath(ia addr.IA, out outConfig) string {
+	return filepath.Join(cryptoCADir(ia, out), fmt.Sprintf("cp-ca.%s.tmpl", fmtIA(ia)))
+}
+
+func regularVotingTemplatePath(ia addr.IA, out outConfig) string {
+	return filepath.Join(cryptoVotingDir(ia, out), fmt.Sprintf("regular.%s.tmpl", fmtIA(ia)))
+}
+
+func sensitiveVotingTemplatePath(ia addr.IA, out outConfig) string {
+	return filepath.Join(cryptoVotingDir(ia, out), fmt.Sprintf("sensitive.%s.tmpl", fmtIA(ia)))
 }
 
 func chainName(ia addr.IA) string {
