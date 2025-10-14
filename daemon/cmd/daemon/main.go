@@ -292,6 +292,7 @@ func realMain(ctx context.Context) error {
 					RevCache:      revCache,
 					QueryInterval: globalCfg.SD.QueryInterval.Duration,
 					Metrics:       segfetcher.NewMetrics(),
+					LocalIAs:      globalCfg.SD.LocalIAs,
 				},
 			),
 			Engine:      engine,
