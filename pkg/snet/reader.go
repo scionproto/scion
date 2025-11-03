@@ -92,7 +92,10 @@ func (c *scionConnReader) read(b []byte) (int, *UDPAddr, error) {
 	}
 
 	pktAddrPort := netip.AddrPortFrom(pkt.Destination.Host.IP(), udp.DstPort)
-	if c.local.IA != pkt.Destination.IA {
+	// Accept packets if the AS is the same as the local listener, even if the
+	// ISD differs (e.g., private membership addressing that reuses the same
+	// UDP endpoint).
+	if c.local.IA.AS() != pkt.Destination.IA.AS() {
 		return 0, nil, serrors.New("packet is destined to a different IA",
 			"local_isd_as", c.local.IA,
 			"local_host", c.local.Host,
