@@ -103,8 +103,9 @@ func (s *DaemonServer) paths(
 ) (*sdpb.PathsResponse, error) {
 	srcIA, dstIA := addr.IA(req.SourceIsdAs), addr.IA(req.DestinationIsdAs)
 	flags := daemontypes.PathReqFlags{
-		Refresh: req.Refresh,
-		Hidden:  req.Hidden,
+		Refresh:     req.Refresh,
+		Hidden:      req.Hidden,
+		PrivateOnly: req.PrivateOnly,
 	}
 	paths, err := s.Engine.Paths(ctx, dstIA, srcIA, flags)
 	if err != nil {

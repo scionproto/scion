@@ -22,6 +22,8 @@ import (
 type PathReqFlags struct {
 	Refresh bool
 	Hidden  bool
+	// PrivateOnly restricts the path search to private ISD memberships only.
+	PrivateOnly bool
 }
 
 // ASInfo provides information about the local AS.
