@@ -33,6 +33,7 @@ type topo struct {
 		Issuing       bool                   `yaml:"issuing"`
 		Voting        bool                   `yaml:"voting"`
 		EKUAny        bool                   `yaml:"eku_any"`
+		PrivateOnlyAS bool                   `yaml:"private_only_as"`
 		PrivateISDs   []PrivateISDMembership `yaml:"private_isds"`
 	} `yaml:"ASes"`
 }
