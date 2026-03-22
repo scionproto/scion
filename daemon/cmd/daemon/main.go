@@ -284,6 +284,7 @@ func realMain(ctx context.Context) error {
 					IA:            topo.IA(),
 					MTU:           topo.MTU(),
 					Core:          topo.Core(),
+					PrivateOnlyAS: topo.PrivateOnlyAS(),
 					NextHopper:    topo,
 					RPC:           requester,
 					PathDB:        pathDB,
