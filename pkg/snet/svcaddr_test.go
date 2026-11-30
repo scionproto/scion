@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/snet"
 )
 
@@ -43,6 +44,58 @@ func TestSVCAddrString(t *testing.T) {
 		t.Run(n, func(t *testing.T) {
 			a := tc.input.String()
 			assert.Equal(t, a, tc.want)
+		})
+	}
+}
+
+func TestParseSVCAddr(t *testing.T) {
+	tests := map[string]struct {
+		input   string
+		want    *snet.SVCAddr
+		wantErr bool
+	}{
+		"anycast CS": {
+			input: "1-ff00:0:110,CS",
+			want:  &snet.SVCAddr{IA: addr.MustParseIA("1-ff00:0:110"), SVC: addr.SvcCS},
+		},
+		"anycast DS": {
+			input: "1-ff00:0:110,DS",
+			want:  &snet.SVCAddr{IA: addr.MustParseIA("1-ff00:0:110"), SVC: addr.SvcDS},
+		},
+		"multicast CS": {
+			input: "1-ff00:0:110,CS_M",
+			want: &snet.SVCAddr{
+				IA:  addr.MustParseIA("1-ff00:0:110"),
+				SVC: addr.SvcCS.Multicast(),
+			},
+		},
+		"wildcard": {
+			input: "1-ff00:0:110,Wildcard",
+			want:  &snet.SVCAddr{IA: addr.MustParseIA("1-ff00:0:110"), SVC: addr.SvcWildcard},
+		},
+		"missing comma": {
+			input:   "1-ff00:0:110",
+			wantErr: true,
+		},
+		"invalid IA": {
+			input:   "not-an-ia,CS",
+			wantErr: true,
+		},
+		"invalid SVC": {
+			input:   "1-ff00:0:110,NOPE",
+			wantErr: true,
+		},
+	}
+	for n, tc := range tests {
+		t.Run(n, func(t *testing.T) {
+			got, err := snet.ParseSVCAddr(tc.input)
+			if tc.wantErr {
+				assert.Error(t, err)
+				assert.Nil(t, got)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }
