@@ -133,6 +133,22 @@ var generalCases = map[string]testCase{
 		},
 		assertErr: assert.Error,
 	},
+	"invalid duplicate issuer IA": {
+		modify: func(c *x509.Certificate) *x509.Certificate {
+			i := slices.IndexFunc(c.Issuer.Names, isIA)
+			c.Issuer.Names = append(c.Issuer.Names, c.Issuer.Names[i])
+			return c
+		},
+		assertErr: assert.Error,
+	},
+	"invalid duplicate subject IA": {
+		modify: func(c *x509.Certificate) *x509.Certificate {
+			i := slices.IndexFunc(c.Subject.Names, isIA)
+			c.Subject.Names = append(c.Subject.Names, c.Subject.Names[i])
+			return c
+		},
+		assertErr: assert.Error,
+	},
 }
 
 var commonCACases = map[string]testCase{
