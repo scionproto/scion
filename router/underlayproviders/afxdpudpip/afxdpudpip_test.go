@@ -163,13 +163,15 @@ func buildLinkFrame(t *testing.T, tc goldenCase, csumOffload bool) []byte {
 	switch tc.meta.LinkType {
 	case "ptp":
 		link := &linkPTP{
-			localAddr:  &tc.local,
-			remoteAddr: &tc.remote,
-			txConns: []*udpConnection{
-				{localMAC: append(net.HardwareAddr(nil), tc.srcMAC...)},
+			linkBase: linkBase{
+				localAddr: &tc.local,
+				txConns: []*udpConnection{
+					{localMAC: append(net.HardwareAddr(nil), tc.srcMAC...)},
+				},
+				neighbors: staticNeighborCache(tc.remote.Addr(), macArray(tc.dstMAC)),
+				is4:       tc.meta.Family == "ipv4",
 			},
-			neighbors: staticNeighborCache(tc.remote.Addr(), macArray(tc.dstMAC)),
-			is4:       tc.meta.Family == "ipv4",
+			remoteAddr: &tc.remote,
 		}
 		p := newTestPacket(t, tc.payload)
 		if !link.finishPacket(p, csumOffload) {
@@ -177,14 +179,14 @@ func buildLinkFrame(t *testing.T, tc goldenCase, csumOffload bool) []byte {
 		}
 		return append([]byte(nil), p.RawPacket...)
 	case "internal":
-		link := &linkInternal{
+		link := &linkInternal{linkBase: linkBase{
 			localAddr: &tc.local,
 			txConns: []*udpConnection{
 				{localMAC: append(net.HardwareAddr(nil), tc.srcMAC...)},
 			},
 			neighbors: staticNeighborCache(tc.remote.Addr(), macArray(tc.dstMAC)),
 			is4:       tc.meta.Family == "ipv4",
-		}
+		}}
 		link.packHeader()
 		p := newTestPacket(t, tc.payload)
 		setRemoteAddr(p, tc.remote.Addr().AsSlice(), tc.remote.Port())

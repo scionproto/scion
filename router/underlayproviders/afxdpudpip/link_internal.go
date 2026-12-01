@@ -21,11 +21,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
-	"sync/atomic"
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/log"
-	"github.com/scionproto/scion/private/underlay/checksum"
 	"github.com/scionproto/scion/router"
 	"github.com/scionproto/scion/router/bfd"
 	"github.com/scionproto/scion/router/underlayproviders/afxdpudpip/internal/headers"
@@ -34,20 +32,11 @@ import (
 // linkInternal is a link without a fixed remote address.
 // The destination is determined per-packet via [linkInternal.Resolve].
 type linkInternal struct {
-	procQs           []chan *router.Packet
-	pool             router.PacketPool
-	localAddr        *netip.AddrPort
-	rxConns          []*udpConnection
-	txConns          []*udpConnection
-	metrics          *router.InterfaceMetrics
-	neighbors        *neighborCache
+	linkBase
 	svc              *router.Services[netip.AddrPort]
-	running          atomic.Bool
-	seed             uint32
 	dispatchStart    uint16
 	dispatchEnd      uint16
 	dispatchRedirect uint16
-	is4              bool
 
 	// Cached header template (no dest MAC/IP/port - patched per packet).
 	header []byte
@@ -70,40 +59,8 @@ func setRemoteAddr(p *router.Packet, ip []byte, port uint16) {
 	binary.BigEndian.PutUint16(bh[len(ip):], port)
 }
 
-// packHeader builds the header template during initialization.
-// The destination MAC, IP, and port are left as zeros and patched per-packet.
 func (l *linkInternal) packHeader() {
-	srcIP := l.localAddr.Addr()
-	srcPort := l.localAddr.Port()
-
-	if l.is4 {
-		l.header = make([]byte, headers.LenEth+headers.LenIPv4+headers.LenUDP)
-
-		// Ethernet: dst MAC (zero, patched later), src MAC, IPv4 ethertype
-		copy(l.header[0:6], zeroMacAddr[:])
-		copy(l.header[6:12], l.txConns[0].localMAC)
-		binary.BigEndian.PutUint16(l.header[12:14], headers.EtherTypeIPv4)
-
-		// IPv4 header template
-		headers.BuildIPv4(l.header[headers.LenEth:], srcIP.As4(), [4]byte{}, 0)
-
-		// UDP header template (only src port known)
-		headers.BuildUDP(l.header[headers.LenEth+headers.LenIPv4:], srcPort, 0, 0)
-
-	} else {
-		l.header = make([]byte, headers.LenEth+headers.LenIPv6+headers.LenUDP)
-
-		// Ethernet: dst MAC (zero, patched later), src MAC, IPv6 ethertype
-		copy(l.header[0:6], zeroMacAddr[:])
-		copy(l.header[6:12], l.txConns[0].localMAC)
-		binary.BigEndian.PutUint16(l.header[12:14], headers.EtherTypeIPv6)
-
-		// IPv6 header template
-		headers.BuildIPv6(l.header[headers.LenEth:], srcIP.As16(), [16]byte{}, 0)
-
-		// UDP header template
-		headers.BuildUDP(l.header[headers.LenEth+headers.LenIPv6:], srcPort, 0, 0)
-	}
+	l.header = headers.Template(zeroMacAddr, l.localMAC(), *l.localAddr, netip.AddrPort{})
 }
 
 // finishPacket prepends headers and patches destination + lengths + checksums.
@@ -121,88 +78,18 @@ func (l *linkInternal) finishPacket(p *router.Packet, csumOffload bool) bool {
 		return false
 	}
 
-	// Resolve destination MAC. [neighborCache.get] probes on a miss and
-	// the packet waits in the neighbor's queue,
-	// which is what makes first contact with a host work.
-	l.neighbors.lock.Lock()
-	dstMac, known, flush := l.neighbors.get(dstIP)
-	held := false
-	var evicted *router.Packet
-	if !known {
-		evicted, held = l.neighbors.hold(dstIP, p)
-	}
-	l.neighbors.lock.Unlock()
-
-	if evicted != nil {
-		l.dropPackets([]*router.Packet{evicted})
-	}
-
+	dstMac, known, flush := l.lookupNeighbor(dstIP, p, nil)
 	if flush {
-		// This lookup resolved the MAC. No netlink update follows it, so nothing
-		// else would send what is already queued.
 		l.sendQueued(dstIP)
 	}
 	if !known {
-		if !held {
-			sc := router.ClassOfSize(len(p.RawPacket))
-			l.metrics[sc].DroppedPacketsBusyForwarder[p.TrafficType].Inc()
-			l.pool.Put(p)
-		}
 		return false
 	}
 
-	payloadLen := len(p.RawPacket)
-
 	p.RawPacket = p.WithHeader(len(l.header))
 	copy(p.RawPacket, l.header)
-	copy(p.RawPacket[0:6], dstMac[:])
-
-	if l.is4 {
-		copy(p.RawPacket[headers.LenEth+16:headers.LenEth+20], dstIPBytes)
-
-		ipTotalLen := headers.LenIPv4 + headers.LenUDP + payloadLen
-		binary.BigEndian.PutUint16(p.RawPacket[headers.LenEth+2:], uint16(ipTotalLen))
-		binary.BigEndian.PutUint16(p.RawPacket[headers.LenEth+headers.LenIPv4+2:], dstPort)
-		binary.BigEndian.PutUint16(
-			p.RawPacket[headers.LenEth+headers.LenIPv4+4:], uint16(headers.LenUDP+payloadLen),
-		)
-
-		// IPv4 header checksum is always computed in software: 20 bytes is too cheap to
-		// be worth offloading, and the NIC metadata path only covers the L4 checksum.
-		p.RawPacket[headers.LenEth+10] = 0
-		p.RawPacket[headers.LenEth+11] = 0
-		csum := checksum.IPv4Header(p.RawPacket[headers.LenEth : headers.LenEth+headers.LenIPv4])
-		binary.BigEndian.PutUint16(p.RawPacket[headers.LenEth+10:], csum)
-
-		// IPv4 UDP checksum is optional (RFC 768), so we leave it zero.
-		p.RawPacket[headers.LenEth+headers.LenIPv4+6] = 0
-		p.RawPacket[headers.LenEth+headers.LenIPv4+7] = 0
-	} else {
-		copy(p.RawPacket[headers.LenEth+24:headers.LenEth+40], dstIPBytes)
-
-		udpTotalLen := headers.LenUDP + payloadLen
-		binary.BigEndian.PutUint16(p.RawPacket[headers.LenEth+4:], uint16(udpTotalLen))
-		udpOff := headers.LenEth + headers.LenIPv6
-		binary.BigEndian.PutUint16(p.RawPacket[udpOff+2:], dstPort)
-		binary.BigEndian.PutUint16(p.RawPacket[udpOff+4:], uint16(udpTotalLen))
-		p.RawPacket[udpOff+6] = 0
-		p.RawPacket[udpOff+7] = 0
-
-		srcIP := l.localAddr.Addr().As16()
-		dstIP6 := dstIP.As16()
-
-		if csumOffload {
-			// Seed the UDP checksum field with the pseudo-header partial sum;
-			// the NIC folds in the rest at TX time.
-			csum := checksum.UDP6Pseudo(srcIP, dstIP6, udpTotalLen)
-			binary.BigEndian.PutUint16(p.RawPacket[udpOff+6:], csum)
-		} else {
-			csum := checksum.UDP6(srcIP, dstIP6,
-				p.RawPacket[udpOff:udpOff+headers.LenUDP],
-				p.RawPacket[udpOff+headers.LenUDP:])
-			binary.BigEndian.PutUint16(p.RawPacket[udpOff+6:], csum)
-		}
-	}
+	headers.SetDst(p.RawPacket, dstMac, dstIPBytes, dstPort)
+	headers.Finish(p.RawPacket, l.is4, csumOffload)
 	return true
 }
 
@@ -235,10 +122,6 @@ func (l *linkInternal) stop() {
 
 func (l *linkInternal) IfID() uint16 {
 	return 0
-}
-
-func (l *linkInternal) Metrics() *router.InterfaceMetrics {
-	return l.metrics
 }
 
 func (l *linkInternal) Scope() router.LinkScope {
@@ -285,15 +168,6 @@ func (l *linkInternal) Resolve(p *router.Packet, dst addr.Host, port uint16) err
 	return nil
 }
 
-// dropPackets counts packets the neighbor cache gave up on and frees them.
-func (l *linkInternal) dropPackets(pkts []*router.Packet) {
-	for _, p := range pkts {
-		sc := router.ClassOfSize(len(p.RawPacket))
-		l.metrics[sc].DroppedPacketsBusyForwarder[p.TrafficType].Inc()
-		l.pool.Put(p)
-	}
-}
-
 // sendQueued sends the packets that waited for the given neighbor.
 // Callers must not hold [neighborCache.lock].
 func (l *linkInternal) sendQueued(dstIP netip.Addr) {
@@ -303,29 +177,14 @@ func (l *linkInternal) sendQueued(dstIP netip.Addr) {
 }
 
 func (l *linkInternal) Send(p *router.Packet) bool {
-	// Compute the connection index from the SCION payload, before
-	// [linkInternal.finishPacket] prepends headers.
-	connIdx := computeConnIdx(p.RawPacket, len(l.txConns), l.seed)
-	if !l.finishPacket(p, l.txConns[connIdx].csumOffload) {
-		return false
-	}
-	select {
-	case l.txConns[connIdx].queue <- p:
-	default:
-		sc := router.ClassOfSize(len(p.RawPacket))
-		l.metrics[sc].DroppedPacketsBusyForwarder[p.TrafficType].Inc()
-		l.pool.Put(p)
-		return false
-	}
-	return true
+	c := l.txConn(p)
+	return l.finishPacket(p, c.csumOffload) && l.enqueue(c, p)
 }
 
 func (l *linkInternal) SendBlocking(p *router.Packet) {
-	// Compute the connection index from the SCION payload, before
-	// [linkInternal.finishPacket] prepends headers.
-	connIdx := computeConnIdx(p.RawPacket, len(l.txConns), l.seed)
-	if l.finishPacket(p, l.txConns[connIdx].csumOffload) {
-		l.txConns[connIdx].queue <- p
+	c := l.txConn(p)
+	if l.finishPacket(p, c.csumOffload) {
+		c.queue <- p
 	}
 }
 
@@ -342,16 +201,18 @@ func newInternalLink(
 	metrics *router.InterfaceMetrics,
 ) *linkInternal {
 	il := &linkInternal{
-		localAddr:        localAddr,
-		rxConns:          rxConns,
-		txConns:          txConns,
-		metrics:          metrics,
+		linkBase: linkBase{
+			localAddr: localAddr,
+			rxConns:   rxConns,
+			txConns:   txConns,
+			metrics:   metrics,
+			seed:      txConns[0].seed,
+			is4:       localAddr.Addr().Is4(),
+		},
 		svc:              svc,
-		seed:             txConns[0].seed,
 		dispatchStart:    dispatchStart,
 		dispatchEnd:      dispatchEnd,
 		dispatchRedirect: dispatchRedirect,
-		is4:              localAddr.Addr().Is4(),
 	}
 	// This link patches the destination MAC per packet, so it has no header to
 	// rebuild. It only has to send what waited for the address.

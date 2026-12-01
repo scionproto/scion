@@ -615,8 +615,8 @@ func (u *underlay) NewExternalLink(
 	if err != nil {
 		return nil, err
 	}
-	l := newPtpLinkExternal(
-		&localAddr, &remoteAddr, rxConns, txConns, bfd, ifID, u.neighborConf, metrics)
+	l := newPtpLink(router.External, ifID,
+		&localAddr, &remoteAddr, rxConns, txConns, bfd, u.neighborConf, metrics)
 	u.allLinks[remoteAddr] = l
 	return l, nil
 }
@@ -659,7 +659,7 @@ func (u *underlay) NewSiblingLink(
 	if err != nil {
 		return nil, err
 	}
-	l := newPtpLinkSibling(
+	l := newPtpLink(router.Sibling, 0,
 		&localAddr, &remoteAddr, rxConns, txConns, bfd, u.neighborConf, metrics)
 	u.allLinks[remoteAddr] = l
 	return l, nil

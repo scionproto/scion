@@ -25,6 +25,7 @@ import (
 	"unsafe"
 
 	"github.com/prometheus/client_golang/prometheus"
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
@@ -67,7 +68,7 @@ func TestFinishPacketHoldsWhileUnresolved(t *testing.T) {
 	local := netip.MustParseAddrPort("192.0.2.1:30042")
 	remote := netip.MustParseAddr("192.0.2.2")
 
-	l := &linkInternal{
+	l := &linkInternal{linkBase: linkBase{
 		localAddr: &local,
 		txConns: []*udpConnection{{
 			localMAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01},
@@ -76,7 +77,7 @@ func TestFinishPacketHoldsWhileUnresolved(t *testing.T) {
 		metrics: newTestMetrics(),
 		pool:    makeTestPool(t, 4),
 		is4:     true,
-	}
+	}}
 	l.packHeader()
 
 	var mac [6]byte
@@ -146,6 +147,55 @@ func TestNeighborQueueLimits(t *testing.T) {
 	assert.Equal(t, 2, cache.queued)
 }
 
+// TestLookupNeighborDrops checks that lookupNeighbor counts the packets it drops.
+// A full neighbor queue drops its oldest packet, and a full link drops the new one.
+// It also checks that only a resolved lookup calls locked.
+func TestLookupNeighborDrops(t *testing.T) {
+	first := netip.MustParseAddr("192.0.2.2")
+	second := netip.MustParseAddr("192.0.2.3")
+	var known bool
+	l := &linkBase{metrics: newTestMetrics(), pool: makeTestPool(t, 8)}
+	l.neighbors = &neighborCache{
+		pool:         l.pool,
+		kernelLookup: func(netip.Addr) ([6]byte, bool) { return [6]byte{0x02}, known },
+		mappings: map[netip.Addr]neighbor{
+			first:  {probing: true},
+			second: {probing: true},
+		},
+		conf: NeighborConfig{QueueLen: 1, QueueTotal: 1}.withDefaults(),
+	}
+	dropped := func() float64 {
+		var n float64
+		for sc := range l.metrics {
+			n += promtest.ToFloat64(l.metrics[sc].DroppedPacketsBusyForwarder[0])
+		}
+		return n
+	}
+	calls := 0
+	locked := func([6]byte) { calls++ }
+
+	_, ok, _ := l.lookupNeighbor(first, newTestPacket(t, []byte("held")), locked)
+	assert.False(t, ok)
+	assert.Equal(t, 0.0, dropped(), "a packet with room in the queue was dropped")
+
+	_, ok, _ = l.lookupNeighbor(first, newTestPacket(t, []byte("newest")), locked)
+	assert.False(t, ok)
+	assert.Equal(t, 1.0, dropped(), "the evicted packet wasn't counted")
+
+	_, ok, _ = l.lookupNeighbor(second, newTestPacket(t, []byte("no room")), locked)
+	assert.False(t, ok)
+	assert.Equal(t, 2.0, dropped(), "the packet over the link's limit wasn't counted")
+	assert.Zero(t, calls, "locked was called for an unknown address")
+
+	known = true
+	mac, ok, flush := l.lookupNeighbor(first, newTestPacket(t, []byte("resolved")), locked)
+	assert.True(t, ok)
+	assert.True(t, flush, "the resolving lookup didn't ask to flush")
+	assert.Equal(t, [6]byte{0x02}, mac)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 2.0, dropped())
+}
+
 // TestNeighborCacheEviction checks that the table stops growing. Without a bound
 // a sender aiming at addresses that never resolve grows it forever.
 func TestNeighborCacheEviction(t *testing.T) {
@@ -172,15 +222,17 @@ func TestBuildHeaderHoldsWhileUnresolved(t *testing.T) {
 	remote := netip.MustParseAddrPort("192.0.2.2:30042")
 
 	l := &linkPTP{
-		localAddr:  &local,
+		linkBase: linkBase{
+			localAddr: &local,
+			txConns: []*udpConnection{{
+				localMAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01},
+				queue:    make(chan *router.Packet, 8),
+			}},
+			metrics: newTestMetrics(),
+			pool:    makeTestPool(t, 4),
+			is4:     true,
+		},
 		remoteAddr: &remote,
-		txConns: []*udpConnection{{
-			localMAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x01},
-			queue:    make(chan *router.Packet, 8),
-		}},
-		metrics: newTestMetrics(),
-		pool:    makeTestPool(t, 4),
-		is4:     true,
 	}
 
 	var mac [6]byte
@@ -214,10 +266,10 @@ func TestAwaitNeighborWaitsForResolution(t *testing.T) {
 	remote := netip.MustParseAddrPort("192.0.2.2:30042")
 
 	l := &linkPTP{
+		linkBase:        linkBase{is4: true},
 		remoteAddr:      &remote,
 		neighborUpdated: make(chan struct{}, 1),
 		stopped:         make(chan struct{}),
-		is4:             true,
 	}
 	var mac [6]byte
 	var known bool
@@ -260,10 +312,10 @@ func TestAwaitNeighborStops(t *testing.T) {
 	remote := netip.MustParseAddrPort("192.0.2.2:30042")
 
 	l := &linkPTP{
+		linkBase:        linkBase{is4: true},
 		remoteAddr:      &remote,
 		neighborUpdated: make(chan struct{}, 1),
 		stopped:         make(chan struct{}),
-		is4:             true,
 	}
 	l.neighbors = &neighborCache{
 		localIP:      netip.MustParseAddr("192.0.2.1"),

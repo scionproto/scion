@@ -25,6 +25,7 @@ package headers
 
 import (
 	"encoding/binary"
+	"net/netip"
 
 	"github.com/scionproto/scion/private/underlay/checksum"
 )
@@ -127,4 +128,88 @@ func BuildUDP(buf []byte, srcPort, dstPort uint16, udpTotalLen int) {
 	binary.BigEndian.PutUint16(buf[4:6], uint16(udpTotalLen))
 	buf[6] = 0
 	buf[7] = 0
+}
+
+// Template returns the Ethernet, IP and UDP headers for packets from src to dst.
+// src sets the IP version, and [Finish] fills in lengths and checksums.
+// dst can be zero if [SetDst] sets it per packet.
+func Template(dstMAC, srcMAC [6]byte, src, dst netip.AddrPort) []byte {
+	if src.Addr().Is4() {
+		var dstIP [4]byte
+		if dst.Addr().Is4() {
+			dstIP = dst.Addr().As4()
+		}
+		hdr := make([]byte, LenEth+LenIPv4+LenUDP)
+		BuildEth(hdr, dstMAC, srcMAC, EtherTypeIPv4)
+		BuildIPv4(hdr[LenEth:], src.Addr().As4(), dstIP, 0)
+		BuildUDP(hdr[LenEth+LenIPv4:], src.Port(), dst.Port(), 0)
+		return hdr
+	}
+	var dstIP [16]byte
+	if dst.Addr().IsValid() {
+		dstIP = dst.Addr().As16()
+	}
+	hdr := make([]byte, LenEth+LenIPv6+LenUDP)
+	BuildEth(hdr, dstMAC, srcMAC, EtherTypeIPv6)
+	BuildIPv6(hdr[LenEth:], src.Addr().As16(), dstIP, 0)
+	BuildUDP(hdr[LenEth+LenIPv6:], src.Port(), dst.Port(), 0)
+	return hdr
+}
+
+// SetDst writes the destination MAC, IP address and port into frame,
+// which starts with headers from [Template].
+// dstIP is 4 bytes long for IPv4 and 16 for IPv6.
+func SetDst(frame []byte, dstMAC [6]byte, dstIP []byte, dstPort uint16) {
+	copy(frame[0:6], dstMAC[:])
+	if len(dstIP) == 4 {
+		copy(frame[LenEth+16:LenEth+20], dstIP)
+		binary.BigEndian.PutUint16(frame[LenEth+LenIPv4+2:], dstPort)
+		return
+	}
+	copy(frame[LenEth+24:LenEth+40], dstIP)
+	binary.BigEndian.PutUint16(frame[LenEth+LenIPv6+2:], dstPort)
+}
+
+// Finish fills in the length and checksum fields of frame,
+// which holds headers from [Template] and then the UDP payload.
+// IPv4 frames get no UDP checksum, which [RFC 768] allows.
+// With csumOffload, an IPv6 frame's UDP checksum holds only the pseudo-header sum,
+// and the NIC adds the rest when it sends the frame.
+//
+// [RFC 768]: https://www.rfc-editor.org/rfc/rfc768
+func Finish(frame []byte, is4, csumOffload bool) {
+	if is4 {
+		udpLen := len(frame) - LenEth - LenIPv4
+		binary.BigEndian.PutUint16(frame[LenEth+2:], uint16(LenIPv4+udpLen))
+		binary.BigEndian.PutUint16(frame[LenEth+LenIPv4+4:], uint16(udpLen))
+
+		// The IPv4 header checksum is always done in software.
+		// The header is only 20 bytes, and AF_XDP TX metadata
+		// can only offload the L4 checksum.
+		frame[LenEth+10] = 0
+		frame[LenEth+11] = 0
+		binary.BigEndian.PutUint16(frame[LenEth+10:],
+			checksum.IPv4Header(frame[LenEth:LenEth+LenIPv4]))
+
+		frame[LenEth+LenIPv4+6] = 0
+		frame[LenEth+LenIPv4+7] = 0
+		return
+	}
+
+	udpOff := LenEth + LenIPv6
+	udpLen := len(frame) - udpOff
+	binary.BigEndian.PutUint16(frame[LenEth+4:], uint16(udpLen))
+	binary.BigEndian.PutUint16(frame[udpOff+4:], uint16(udpLen))
+	frame[udpOff+6] = 0
+	frame[udpOff+7] = 0
+
+	srcIP := [16]byte(frame[LenEth+8 : LenEth+24])
+	dstIP := [16]byte(frame[LenEth+24 : LenEth+40])
+	var csum uint16
+	if csumOffload {
+		csum = checksum.UDP6Pseudo(srcIP, dstIP, udpLen)
+	} else {
+		csum = checksum.UDP6(srcIP, dstIP, frame[udpOff:udpOff+LenUDP], frame[udpOff+LenUDP:])
+	}
+	binary.BigEndian.PutUint16(frame[udpOff+6:], csum)
 }
