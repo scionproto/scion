@@ -1,6 +1,6 @@
 {
     "dependencies": {
-        "@redocly/cli": "^2.82.0",
+        "@redocly/cli": "^2.84.0",
         "@stoplight/spectral-cli": "^6.17.1"
     },
     "pnpm": {
