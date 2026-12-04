@@ -17,7 +17,9 @@ PROTOCOL: 'PROTOCOL' | 'protocol';
 SRCPORT: 'SRCPORT' | 'srcport';
 DSTPORT: 'DSTPORT' | 'dstport';
 
-STRING: [a-zA-Z]+;
+CLS_REF: ('cls=' | 'CLS=') [a-zA-Z] [a-zA-Z0-9_-]*;
+
+STRING: [a-zA-Z] [a-zA-Z0-9]*;
 
 matchSrc: SRC '=' NET;
 matchDst: DST '=' NET;
@@ -30,7 +32,7 @@ matchSrcPortRange: SRCPORT '=' DIGITS '-' DIGITS;
 matchDstPort: DSTPORT '=' DIGITS;
 matchDstPortRange: DSTPORT '=' DIGITS '-' DIGITS;
 
-condCls: 'cls=' DIGITS;
+condCls: CLS_REF;
 condAny: ANY '(' cond (',' cond)* ')';
 condAll: ALL '(' cond (',' cond)* ')';
 condNot: NOT '(' cond ')';

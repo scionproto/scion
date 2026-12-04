@@ -169,27 +169,19 @@ type SessionPolicy struct {
 	Prefixes []*net.IPNet
 }
 
-// Copy returns a copy of the session policy. The copy shares PathPolicy and PerfPolicy,
-// because no code changes them after the parser creates them.
+// Copy returns a copy of the session policy. The copy shares TrafficMatcher, PathPolicy, and
+// PerfPolicy, because no code changes them after the parser creates them.
 func (sp SessionPolicy) Copy() SessionPolicy {
 	return SessionPolicy{
 		ID:             sp.ID,
 		Name:           sp.Name,
 		IA:             sp.IA,
-		TrafficMatcher: copyTrafficMatcher(sp.TrafficMatcher),
+		TrafficMatcher: sp.TrafficMatcher,
 		PerfPolicy:     sp.PerfPolicy,
 		PathPolicy:     sp.PathPolicy,
 		PathCount:      sp.PathCount,
 		Prefixes:       copyPrefixes(sp.Prefixes),
 	}
-}
-
-func copyTrafficMatcher(m pktcls.Cond) pktcls.Cond {
-	copy, err := pktcls.BuildClassTree(m.String())
-	if err != nil {
-		panic(err)
-	}
-	return copy
 }
 
 func copyPrefixes(prefixes []*net.IPNet) []*net.IPNet {

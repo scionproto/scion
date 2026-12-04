@@ -76,6 +76,17 @@ func discardedASEntriesMsg(ias string) string {
 	return "null ASes value, the parser discards the earlier AS entries: " + ias
 }
 
+// doublingClasses returns a TrafficClasses object with the classes c0 to cN. Each class refers two
+// times to the class before it, so the text of cN after the replacement of its class references
+// contains 2^N copies of c0.
+func doublingClasses(n int) string {
+	classes := []string{`"c0": "dscp=0x2e"`}
+	for i := 1; i <= n; i++ {
+		classes = append(classes, fmt.Sprintf(`"c%d": "any(cls=c%d, cls=c%d)"`, i, i-1, i-1))
+	}
+	return "{" + strings.Join(classes, ", ") + "}"
+}
+
 func withSessionPolicies(sessions string) string {
 	return fmt.Sprintf(`{"ASes": {%q: {"Nets": [%q], "SessionPolicies": %s}}}`,
 		ia111, ia111Prefix, sessions)
@@ -199,6 +210,39 @@ func TestParseTrafficPolicySessionPolicies(t *testing.T) {
 	assert.Empty(t, warnings)
 	require.Equal(t, expected, p)
 	assert.NotSame(t, p[0].Prefixes[0], p[1].Prefixes[0])
+}
+
+func TestParseTrafficPolicyClassReferences(t *testing.T) {
+	p, warnings, err := control.ParseTrafficPolicy([]byte(`{
+		"TrafficClasses": {
+			"voice": "dscp=0x2e",
+			"web": "any(dstport=80, dstport=443)",
+			"web-only": "all(cls=web, not(cls=voice))",
+			"interactive": "any(cls=voice, cls=web-only)",
+			"everything": "bool=true"
+		},
+		"ASes": {"1-ff00:0:111": {"Nets": ["10.1.0.0/16"], "SessionPolicies": [
+			{"ID": 1, "TrafficClass": "cls=voice"},
+			{"ID": 2, "TrafficClass": "cls=web-only"},
+			{"ID": 3, "TrafficClass": "all(cls=interactive, srcport=1000-2000)"},
+			{"ID": 0, "TrafficClass": "cls=everything"}
+		]}}
+	}`))
+	require.NoError(t, err)
+	// cls=everything expands to bool=true, so session policy 0 matches all packets. Thus, the
+	// parser gives no warning about a missing catch-all.
+	assert.Empty(t, warnings)
+	matchers := make([]pktcls.Cond, 0, len(p))
+	for _, sp := range p {
+		matchers = append(matchers, sp.TrafficMatcher)
+	}
+	webOnly := "all(any(dstport=80, dstport=443), not(dscp=0x2e))"
+	assert.Equal(t, []pktcls.Cond{
+		mustCond(t, "dscp=0x2e"),
+		mustCond(t, webOnly),
+		mustCond(t, "all(any(dscp=0x2e, "+webOnly+"), srcport=1000-2000)"),
+		pktcls.CondTrue,
+	}, matchers)
 }
 
 func TestParseTrafficPolicyCaseInsensitiveKeys(t *testing.T) {
@@ -336,10 +380,15 @@ func TestParseTrafficPolicyClassNames(t *testing.T) {
 	}
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := control.ParseTrafficPolicy([]byte(
-				`{"TrafficClasses": {"` + tc.ClassName + `": "dscp=0x2e"}, "ASes": {}}`))
+			p, _, err := control.ParseTrafficPolicy([]byte(
+				`{"TrafficClasses": {"` + tc.ClassName + `": "dscp=0x2e"},
+				"ASes": {"1-ff00:0:111": {"SessionPolicies": [
+					{"ID": 1, "TrafficClass": "not(cls=` + tc.ClassName + `)"}, {"ID": 0}
+				]}}}`))
 			if tc.Valid {
-				assert.NoError(t, err)
+				require.NoError(t, err)
+				require.Len(t, p, 2)
+				assert.Equal(t, mustCond(t, "not(dscp=0x2e)"), p[0].TrafficMatcher)
 				return
 			}
 			assert.ErrorContains(t, err, "invalid traffic class name")
@@ -658,6 +707,42 @@ func TestParseTrafficPolicyWarnings(t *testing.T) {
 			Input: `{"ASes": {"1-ff00:0:111": {"Nets": ["10.1.0.0/16"]}}}`,
 		},
 	}
+	classRefs := map[string]struct {
+		SessionPolicies string
+		Expected        []control.TrafficPolicyWarning
+	}{
+		"class reference to a false class": {
+			SessionPolicies: `[{"ID": 1, "TrafficClass": "cls=never"}, {"ID": 0}]`,
+			Expected: []control.TrafficPolicyWarning{
+				{IA: &ia111, PolicyID: new(1), Severe: true, Msg: falseClassMsg},
+			},
+		},
+		"class reference to a catch-all class": {
+			SessionPolicies: `[{"ID": 1, "TrafficClass": "cls=everything"},
+				{"ID": 2, "TrafficClass": "dscp=0x2e"}]`,
+			Expected: []control.TrafficPolicyWarning{
+				{IA: &ia111, PolicyID: new(2), Severe: true, Msg: afterCatchAllMsg(1)},
+			},
+		},
+		// The SIG compares the classes by their text after the replacement of the class
+		// references. Thus, session policy 2 is a failover for session policy 1.
+		"failover from a class reference to the same text": {
+			SessionPolicies: `[{"ID": 1, "TrafficClass": "cls=voice"}, {"ID": 0},
+				{"ID": 2, "TrafficClass": "DSCP=0x2E"}]`,
+		},
+		"failover between two names of the same class": {
+			SessionPolicies: `[{"ID": 1, "TrafficClass": "cls=voice"}, {"ID": 0},
+				{"ID": 2, "TrafficClass": "cls=ef"}]`,
+		},
+	}
+	for name, tc := range classRefs {
+		testCases[name] = testCase{
+			Input: `{"TrafficClasses": {"voice": "dscp=0x2e", "ef": "DSCP=0x2E",
+				"never": "bool=false", "everything": "bool=true"},
+				"ASes": {"1-ff00:0:111": {"SessionPolicies": ` + tc.SessionPolicies + `}}}`,
+			Expected: tc.Expected,
+		}
+	}
 	for _, key := range []string{"Sessions", "SessionPolicy", "sessionpolicy", "SESSIONS"} {
 		testCases[key+" key on an AS entry"] = testCase{
 			Input: `{"ASes": {"1-ff00:0:111": {"Nets": ["10.1.0.0/16"], "` + key +
@@ -800,23 +885,38 @@ func TestParseTrafficPolicyErrors(t *testing.T) {
 			ErrContains: []string{"parsing TrafficClass", "isd_as=1-ff00:0:111", "index=0",
 				"id=1"},
 		},
-		"class reference": {
+		"numeric class reference": {
 			Input:       withSessionPolicies(`[{"ID": 1, "TrafficClass": "cls=3"}]`),
-			ErrContains: []string{"class references (cls=) are not supported yet"},
+			ErrContains: []string{"Parsing of traffic class failed", "id=1"},
 		},
-		"class reference to a name": {
-			Input:       withSessionPolicies(`[{"ID": 1, "TrafficClass": "cls=voice"}]`),
-			ErrContains: []string{"Parsing of traffic class failed"},
-		},
-		"class reference inside a combinator": {
+		"numeric class reference inside a combinator": {
 			Input: withSessionPolicies(
 				`[{"ID": 1, "TrafficClass": "any(dscp=0x2e, not(cls=3))"}]`),
-			ErrContains: []string{"class references (cls=) are not supported yet"},
+			ErrContains: []string{"Parsing of traffic class failed", "id=1"},
 		},
-		"class reference inside all": {
-			Input: withSessionPolicies(
-				`[{"ID": 1, "TrafficClass": "all(dscp=0x2e, cls=3)"}]`),
-			ErrContains: []string{"class references (cls=) are not supported yet"},
+		"class reference without TrafficClasses": {
+			Input: withSessionPolicies(`[{"ID": 1, "TrafficClass": "cls=voice"}]`),
+			ErrContains: []string{"class reference to an unknown traffic class", "cls=voice",
+				"parsing TrafficClass", "isd_as=1-ff00:0:111", "index=0", "id=1"},
+		},
+		"unknown class reference inside a combinator": {
+			Input: `{"TrafficClasses": {"voice": "dscp=0x2e"}, "ASes": {"1-ff00:0:111": {
+				"SessionPolicies": [{"ID": 1, "TrafficClass": "any(cls=voice, not(cls=web))"}]
+			}}}`,
+			ErrContains: []string{"class reference to an unknown traffic class", "cls=web",
+				"id=1"},
+		},
+		"class reference with the wrong case": {
+			Input: `{"TrafficClasses": {"voice": "dscp=0x2e"}, "ASes": {"1-ff00:0:111": {
+				"SessionPolicies": [{"ID": 1, "TrafficClass": "cls=Voice"}]
+			}}}`,
+			ErrContains: []string{"class reference to an unknown traffic class", "cls=Voice"},
+		},
+		"session policy class too long": {
+			Input: `{"TrafficClasses": ` + doublingClasses(12) + `, "ASes": {"1-ff00:0:111": {
+				"SessionPolicies": [{"ID": 1, "TrafficClass": "any(cls=c12, cls=c12)"}]
+			}}}`,
+			ErrContains: []string{"traffic class is too long", "max_length=65536", "id=1"},
 		},
 		"SessionPolicies is an object": {
 			Input:       withSessionPolicies(`{"ID": 1}`),
@@ -1149,9 +1249,53 @@ func TestParseTrafficPolicyErrors(t *testing.T) {
 			ErrContains: []string{"parsing traffic class", "traffic_class=voice",
 				"parsing TrafficClass"},
 		},
-		"class reference in a named traffic class": {
-			Input:       `{"TrafficClasses": {"voice": "cls=3"}, "ASes": {}}`,
-			ErrContains: []string{"class references (cls=) are not supported yet"},
+		"numeric class reference in a named traffic class": {
+			Input: `{"TrafficClasses": {"voice": "cls=3"}, "ASes": {}}`,
+			ErrContains: []string{"parsing traffic class", "traffic_class=voice",
+				"Parsing of traffic class failed"},
+		},
+		"unknown class reference in a named traffic class": {
+			Input: `{"TrafficClasses": {"voice": "cls=web"}, "ASes": {}}`,
+			ErrContains: []string{"parsing traffic class", "traffic_class=voice",
+				"class reference to an unknown traffic class", "cls=web"},
+		},
+		"unknown class reference names the class that contains it": {
+			Input: `{"TrafficClasses": {"a": "not(cls=b)", "b": "any(dscp=0x2e, cls=x)"},
+				"ASes": {}}`,
+			ErrContains: []string{"traffic_class=b", "cls=x"},
+		},
+		"class reference cycle": {
+			Input: `{"TrafficClasses": {"a": "cls=b", "b": "any(dscp=0x2e, not(cls=a))"},
+				"ASes": {}}`,
+			ErrContains: []string{"traffic class refers to itself", "cycle=a -> b -> a"},
+		},
+		"class refers to itself": {
+			Input:       `{"TrafficClasses": {"a": "all(dscp=0x2e, cls=a)"}, "ASes": {}}`,
+			ErrContains: []string{"traffic class refers to itself", "cycle=a -> a"},
+		},
+		"class reference cycle after a chain": {
+			Input: `{"TrafficClasses": {"a": "cls=b", "b": "cls=c", "c": "cls=b"},
+				"ASes": {}}`,
+			ErrContains: []string{"traffic class refers to itself", "cycle=a -> b -> c -> b"},
+		},
+		"cycle in a class that no session policy uses": {
+			Input: `{"TrafficClasses": {"a": "cls=a"}, "ASes": {"1-ff00:0:111": {
+				"SessionPolicies": [{"ID": 1}]}}}`,
+			ErrContains: []string{"traffic class refers to itself", "cycle=a -> a"},
+		},
+		"named class too long by its references": {
+			Input: `{"TrafficClasses": ` + doublingClasses(13) + `, "ASes": {}}`,
+			ErrContains: []string{"traffic class is too long", "max_length=65536",
+				"traffic_class=c13"},
+		},
+		"named class too long by its own text": {
+			Input: func() string {
+				classes := doublingClasses(12)
+				leaves := strings.Repeat(", dst=10.0.0.0/8", 300)
+				return `{"TrafficClasses": ` + strings.TrimSuffix(classes, "}") +
+					`, "long": "any(cls=c12` + leaves + `)"}, "ASes": {}}`
+			}(),
+			ErrContains: []string{"traffic class is too long", "traffic_class=long"},
 		},
 	}
 	for _, perf := range []string{"latency", "jitter", "droprate"} {
