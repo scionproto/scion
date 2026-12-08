@@ -1,4 +1,5 @@
 // Copyright 2020 Anapaya Systems
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -201,8 +202,10 @@ func (s *SCION) SerializeTo(b gopacket.SerializeBuffer, opts gopacket.SerializeO
 // reference the passed-in data, so care should be taken to copy it first should
 // later modification of data be required before the SCION layer is discarded.
 //
-// SCMP error messages can quote a cut-off packet, so a truncated payload is not an error.
-// To reject incomplete or padded packets, check that len(Payload) == PayloadLen.
+// Payload is trimmed to [SCION.PayloadLen], as in the IPv4, IPv6 and UDP layers.
+// SCMP error messages can quote a cut-off packet, so a payload shorter than PayloadLen
+// is reported as truncated but isn't an error. To reject incomplete or padded packets,
+// check that len(data) - len(Contents) == PayloadLen.
 func (s *SCION) DecodeFromBytes(data []byte, df gopacket.DecodeFeedback) error {
 	// Decode common header.
 	if len(data) < CmnHdrLen {
@@ -253,7 +256,9 @@ func (s *SCION) DecodeFromBytes(data []byte, df gopacket.DecodeFeedback) error {
 	}
 	s.Contents = data[:hdrBytes]
 	s.Payload = data[hdrBytes:]
-	if int(s.PayloadLen) > len(s.Payload) {
+	if pldLen := int(s.PayloadLen); pldLen < len(s.Payload) {
+		s.Payload = s.Payload[:pldLen]
+	} else if pldLen > len(s.Payload) {
 		df.SetTruncated()
 	}
 

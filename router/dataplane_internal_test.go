@@ -1,5 +1,5 @@
 // Copyright 2023 ETH Zurich
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -531,6 +531,21 @@ func TestSlowPathProcessing(t *testing.T) {
 			assert.NotNil(t, packet.Layer(tc.expectedLayerType))
 		})
 	}
+}
+
+// TestUpdateSCIONLayerTrailingBytes checks that [updateSCIONLayer] handles
+// trailing bytes, which one-hop packets may carry because they skip [validatePktLen].
+func TestUpdateSCIONLayerTrailingBytes(t *testing.T) {
+	spkt := prepBaseMsg(t, nil, 0)
+	raw := append(toMsg(t, spkt), 0xff)
+	spkt.FlowID = 0xabcde
+	want := append(toMsg(t, spkt), 0xff)
+
+	var s slayers.SCION
+	require.NoError(t, s.DecodeFromBytes(raw, gopacket.NilDecodeFeedback))
+	s.FlowID = 0xabcde
+	require.NoError(t, updateSCIONLayer(raw, s))
+	assert.Equal(t, want, raw)
 }
 
 func toMsg(t *testing.T, spkt *slayers.SCION) []byte {

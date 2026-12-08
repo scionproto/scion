@@ -230,16 +230,20 @@ func TestSCIONDecodePayloadLen(t *testing.T) {
 	testCases := map[string]struct {
 		raw       []byte
 		truncated bool
+		payload   []byte
 	}{
 		"exact": {
-			raw: raw,
+			raw:     raw,
+			payload: raw[hdrLen:],
 		},
 		"truncated": {
 			raw:       raw[:len(raw)-1],
 			truncated: true,
+			payload:   raw[hdrLen : len(raw)-1],
 		},
 		"trailing bytes": {
-			raw: append(slices.Clone(raw), 0xff),
+			raw:     append(slices.Clone(raw), 0xff),
+			payload: raw[hdrLen:],
 		},
 	}
 	for name, tc := range testCases {
@@ -250,7 +254,7 @@ func TestSCIONDecodePayloadLen(t *testing.T) {
 			decoded := []gopacket.LayerType{}
 			require.NoError(t, parser.DecodeLayers(tc.raw, &decoded))
 			assert.Equal(t, tc.truncated, parser.Truncated)
-			assert.Equal(t, tc.raw[hdrLen:], s.Payload)
+			assert.Equal(t, tc.payload, s.Payload)
 		})
 	}
 }
