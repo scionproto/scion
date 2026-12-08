@@ -52,4 +52,27 @@ func CheckTestConfig(t *testing.T, cfg *Config, id string) {
 	assert.Equal(t, id, cfg.Dispatcher.ID)
 	assert.True(t, cfg.Dispatcher.UnderlayAddr.IsValid())
 	assert.Len(t, cfg.Dispatcher.ServiceAddresses, 6)
+	assert.NotNil(t, cfg.Dispatcher.LocalUDPForwarding)
+	assert.True(t, *cfg.Dispatcher.LocalUDPForwarding)
+}
+
+func TestLocalUDPForwarding(t *testing.T) {
+	testCases := map[string]struct {
+		input    string
+		expected bool
+	}{
+		"default":        {input: "", expected: true},
+		"explicit true":  {input: "local_udp_forwarding = true", expected: true},
+		"explicit false": {input: "local_udp_forwarding = false", expected: false},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			var cfg Dispatcher
+			err := toml.Unmarshal([]byte(tc.input), &cfg)
+			assert.NoError(t, err)
+			cfg.InitDefaults()
+			assert.NotNil(t, cfg.LocalUDPForwarding)
+			assert.Equal(t, tc.expected, *cfg.LocalUDPForwarding)
+		})
+	}
 }

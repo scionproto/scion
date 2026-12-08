@@ -27,6 +27,7 @@ import (
 	dispatcherconfig "github.com/scionproto/scion/dispatcher/config"
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/log"
+	"github.com/scionproto/scion/pkg/private/ptr"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/private/env"
 	mgmtapi "github.com/scionproto/scion/private/mgmtapi"
@@ -133,7 +134,7 @@ func renderDispatcher(ia addr.IA, c *clabconfig.Control) (ServiceFile, error) {
 		Logging: consoleLog(),
 		Dispatcher: dispatcherconfig.Dispatcher{
 			ID:                 id,
-			LocalUDPForwarding: true,
+			LocalUDPForwarding: ptr.To(true),
 			// UnderlayAddr is left unset: the shim then listens on :: (all
 			// interfaces), so SVC traffic forwarded by remote border routers
 			// over the management network is received.

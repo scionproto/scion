@@ -23,6 +23,7 @@ import (
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/log"
+	"github.com/scionproto/scion/pkg/private/ptr"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/private/config"
 	"github.com/scionproto/scion/private/env"
@@ -78,9 +79,10 @@ type Dispatcher struct {
 	// ID is the SCION element ID of the shim dispatcher.
 	ID string `toml:"id,omitempty"`
 	// LocalUDPForwarding specifies whether SCION/UDP forwarding is enabled for the
-	// dispatcher. Otherwise, it only answers SCMP info requests (echo, traceroute) and
-	// forwards SCMP info replies and SCMP error messages to the end application.
-	LocalUDPForwarding bool `toml:"local_udp_forwarding,omitempty"`
+	// dispatcher (default true). If disabled, it only answers SCMP info requests
+	// (echo, traceroute) and forwards SCMP info replies and SCMP error messages to
+	// the end application.
+	LocalUDPForwarding *bool `toml:"local_udp_forwarding,omitempty"`
 	// ServiceAddresses is the map of IA,SVC -> underlay UDP/IP address.
 	// The map should be configured provided that the shim dispatcher runs colocated to such
 	// mapped services, e.g., the shim dispatcher runs on the same host,
@@ -93,6 +95,9 @@ type Dispatcher struct {
 func (cfg *Dispatcher) InitDefaults() {
 	if cfg.UnderlayAddr == (netip.Addr{}) {
 		cfg.UnderlayAddr = netip.IPv6Unspecified()
+	}
+	if cfg.LocalUDPForwarding == nil {
+		cfg.LocalUDPForwarding = ptr.To(true)
 	}
 }
 

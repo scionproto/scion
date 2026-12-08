@@ -24,10 +24,14 @@ id = "%s"
 # The underlay IP address opened by the dispatcher. (default ::)
 # underlay_addr = "::"
 
+# Whether the dispatcher forwards SCION/UDP packets to local applications.
+# SCMP replies are always forwarded. (default true)
+# local_udp_forwarding = true
+
 # ServiceAddresses is the map of IA,SVC -> underlay UDP/IP address.
 # The map should be configured provided that the shim dispatcher runs colocated to such
 # mapped services, e.g., the shim dispatcher runs on the same host,
-# where the CS for the local IA runs. 
+# where the CS for the local IA runs.
 # For other use cases it can be ignored.
 [dispatcher.service_addresses]
 "1-ff00:0:110,CS" = "[fd00:f00d:cafe::7f00:14]:31000"

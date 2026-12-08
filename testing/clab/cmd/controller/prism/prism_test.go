@@ -85,7 +85,8 @@ func TestRenderDecodesThroughRealConfigs(t *testing.T) {
 	require.Contains(t, byName, "disp_cs1-ff00_0_110-1.toml")
 	var disp dispatcherconfig.Config
 	require.NoError(t, toml.Unmarshal(byName["disp_cs1-ff00_0_110-1.toml"], &disp))
-	assert.True(t, disp.Dispatcher.LocalUDPForwarding)
+	require.NotNil(t, disp.Dispatcher.LocalUDPForwarding)
+	assert.True(t, *disp.Dispatcher.LocalUDPForwarding)
 	assert.Len(t, disp.Dispatcher.ServiceAddresses, 2)
 
 	var rc routerconfig.Config
