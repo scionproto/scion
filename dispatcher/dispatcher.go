@@ -92,10 +92,10 @@ func NewServer(
 	)
 	parser.IgnoreUnsupported = true
 	server.parser = parser
-	server.conn = conn
-	if isDispatcher {
-		server.conn, server.cmParser = setIPPktInfo(conn)
-	}
+	// IP_PKTINFO is always needed: even when local UDP forwarding is disabled,
+	// SCMP replies and errors are forwarded to the end application, and the
+	// underlay destination must be checked against the SCION destination.
+	server.conn, server.cmParser = setIPPktInfo(conn)
 	server.scionLayer.RecyclePaths()
 	server.udpLayer.SetNetworkLayerForChecksum(&server.scionLayer)
 	server.scmpLayer.SetNetworkLayerForChecksum(&server.scionLayer)
@@ -113,14 +113,11 @@ func (s *Server) Serve() error {
 			continue
 		}
 
-		var underlay netip.Addr
-		if s.isDispatcher {
-			underlay = s.parseUnderlayAddr(s.oobuf[:nn])
-			if !underlay.IsValid() {
-				// some error parsing the CM info from the incoming packet;
-				// we discard the packet and keep serving.
-				continue
-			}
+		underlay := s.parseUnderlayAddr(s.oobuf[:nn])
+		if !underlay.IsValid() {
+			// some error parsing the CM info from the incoming packet;
+			// we discard the packet and keep serving.
+			continue
 		}
 
 		outBuf, nextHopAddr, err := s.processMsgNextHop(s.buf[:n], underlay, prevHop)
@@ -175,19 +172,13 @@ func (s *Server) processMsgNextHop(
 		return nil, netip.AddrPort{}, err
 	}
 
-	// If the dispatcher feature flag is disabled we only process SCMPInfo packets.
-	if !s.isDispatcher {
-		if s.decoded[len(s.decoded)-1] != slayers.LayerTypeSCMP {
-			log.Debug("Dispatcher feature is disabled, shim discards non-SCMPInfo packets",
-				"received", s.decoded[len(s.decoded)-1])
-			return nil, netip.AddrPort{}, nil
-		}
-		if s.scmpLayer.TypeCode.Type() != slayers.SCMPTypeTracerouteRequest &&
-			s.scmpLayer.TypeCode.Type() != slayers.SCMPTypeEchoRequest {
-			log.Debug("Dispatcher feature is disabled, shim discards non-SCMPInfo packets",
-				"received", s.scmpLayer.TypeCode.Type())
-			return nil, netip.AddrPort{}, nil
-		}
+	// If local UDP forwarding is disabled, we only process SCMP packets:
+	// info requests are answered by the shim itself, info replies and
+	// error messages are forwarded to the end application.
+	if !s.isDispatcher && s.decoded[len(s.decoded)-1] != slayers.LayerTypeSCMP {
+		log.Debug("Local UDP forwarding is disabled, shim discards non-SCMP packets",
+			"received", s.decoded[len(s.decoded)-1])
+		return nil, netip.AddrPort{}, nil
 	}
 
 	var dstAddrPort netip.AddrPort

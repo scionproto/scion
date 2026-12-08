@@ -77,8 +77,9 @@ func (cfg *Config) ConfigName() string {
 type Dispatcher struct {
 	// ID is the SCION element ID of the shim dispatcher.
 	ID string `toml:"id,omitempty"`
-	// LocalUDPForwarding specifies whether UDP forwarding is enabled for the dispatcher.
-	// Otherwise, it will only reply to SCMPInfo packets.
+	// LocalUDPForwarding specifies whether SCION/UDP forwarding is enabled for the
+	// dispatcher. Otherwise, it only answers SCMP info requests (echo, traceroute) and
+	// forwards SCMP info replies and SCMP error messages to the end application.
 	LocalUDPForwarding bool `toml:"local_udp_forwarding,omitempty"`
 	// ServiceAddresses is the map of IA,SVC -> underlay UDP/IP address.
 	// The map should be configured provided that the shim dispatcher runs colocated to such

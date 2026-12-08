@@ -40,7 +40,6 @@ func testRunTestCase(t *testing.T, tc testCase) {
 	serverConn, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(tc.DispAddrPort))
 	require.NoError(t, err)
 	defer serverConn.Close()
-	setIPPktInfo(serverConn)
 	emptyTopo := make(map[addr.Addr]netip.AddrPort)
 	server := NewServer(tc.IsDispatcher, emptyTopo, serverConn)
 
@@ -59,11 +58,8 @@ func testRunTestCase(t *testing.T, tc testCase) {
 	oobuf := make([]byte, 1024)
 	n, nn, _, nextHop, err := server.conn.ReadMsgUDPAddrPort(buf, oobuf)
 	require.NoError(t, err)
-	var underlayAddr netip.Addr
-	if tc.IsDispatcher {
-		underlayAddr = server.parseUnderlayAddr(oobuf[:nn])
-		require.NotNil(t, underlayAddr)
-	}
+	underlayAddr := server.parseUnderlayAddr(oobuf[:nn])
+	require.True(t, underlayAddr.IsValid())
 	_, dstAddr, err := server.processMsgNextHop(buf[:n], underlayAddr, nextHop)
 	assert.NoError(t, err)
 	assert.Equal(t, tc.ExpectedValue, dstAddr.IsValid())
@@ -371,6 +367,84 @@ func TestValidateAddr(t *testing.T) {
 				},
 			},
 			ExpectedValue: false,
+		},
+		{
+			Name:           "isn't dispatcher, SCMP echo reply",
+			IsDispatcher:   false,
+			ClientAddrPort: clientAddrPort,
+			DispAddrPort:   dispIPv4AddrPort,
+			Pkt: &snet.Packet{
+				PacketInfo: snet.PacketInfo{
+					Source: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:2"),
+						Host: clientHost,
+					},
+					Destination: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:1"),
+						Host: dispIPv4Host,
+					},
+					Payload: snet.SCMPEchoReply{Identifier: 0xdead},
+					Path:    path.Empty{},
+				},
+			},
+			ExpectedValue: true,
+		},
+		{
+			Name:           "isn't dispatcher, SCMP echo reply, wrong destination",
+			IsDispatcher:   false,
+			ClientAddrPort: clientAddrPort,
+			DispAddrPort:   dispIPv4AddrPort,
+			Pkt: &snet.Packet{
+				PacketInfo: snet.PacketInfo{
+					Source: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:2"),
+						Host: clientHost,
+					},
+					Destination: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:1"),
+						Host: addr.HostIP(netip.MustParseAddr("127.0.0.2")),
+					},
+					Payload: snet.SCMPEchoReply{Identifier: 0xdead},
+					Path:    path.Empty{},
+				},
+			},
+			ExpectedValue: false,
+		},
+		{
+			Name:           "isn't dispatcher, SCMP error",
+			IsDispatcher:   false,
+			ClientAddrPort: clientAddrPort,
+			DispAddrPort:   dispIPv4AddrPort,
+			Pkt: &snet.Packet{
+				PacketInfo: snet.PacketInfo{
+					Source: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:2"),
+						Host: clientHost,
+					},
+					Destination: snet.SCIONAddress{
+						IA:   addr.MustParseIA("1-ff00:0:1"),
+						Host: dispIPv4Host,
+					},
+					Payload: snet.SCMPDestinationUnreachable{
+						Payload: MustPack(snet.Packet{
+							PacketInfo: snet.PacketInfo{
+								Source: snet.SCIONAddress{
+									IA:   addr.MustParseIA("1-ff00:0:1"),
+									Host: dispIPv4Host,
+								},
+								Destination: snet.SCIONAddress{
+									IA:   addr.MustParseIA("1-ff00:0:2"),
+									Host: clientHost,
+								},
+								Payload: snet.SCMPEchoRequest{Identifier: 0xdead},
+								Path:    path.Empty{},
+							},
+						}),
+					},
+					Path: path.Empty{},
+				},
+			},
+			ExpectedValue: true,
 		},
 	}
 	for _, test := range testCases {
