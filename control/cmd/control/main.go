@@ -877,9 +877,9 @@ func realMain(ctx context.Context) error {
 			return nil
 		})
 		cleanup.Add(func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			cancelCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			defer cancel()
-			if err := endhostServer.Shutdown(ctx); err != nil && ctx.Err() == nil {
+			if err := endhostServer.Shutdown(cancelCtx); err != nil && cancelCtx.Err() == nil {
 				return err
 			}
 			return nil

@@ -177,9 +177,11 @@ func (s EndhostServer) getPaths(ctx context.Context, src, dst addr.IA) (
 		}
 	}
 	// when checking whether two path segments can be stiched together, we have these rules:
-	// up + core: the first AS of the up segment must match the first or the last AS of the core segment
+	// up + core: the first AS of the up segment must match the first or the last AS of the
+	// core segment
 	// up + down: the first AS of the up segment must match the first AS of the down segment
-	// core + down: either the first AS or last AS of the core segment must match the first AS of the down segment
+	// core + down: either the first AS or last AS of the core segment must match the first
+	// AS of the down segment
 	if !isSingleSegment {
 		if len(upSegments) != 0 {
 			// we have up + core + down, up + core, or up + down paths

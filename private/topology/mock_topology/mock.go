@@ -67,6 +67,21 @@ func (mr *MockTopologyMockRecorder) BR(arg0 interface{}) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BR", reflect.TypeOf((*MockTopology)(nil).BR), arg0)
 }
 
+// BorderRouters mocks base method.
+func (m *MockTopology) BorderRouters() ([]topology.BRInfo, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "BorderRouters")
+	ret0, _ := ret[0].([]topology.BRInfo)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// BorderRouters indicates an expected call of BorderRouters.
+func (mr *MockTopologyMockRecorder) BorderRouters() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "BorderRouters", reflect.TypeOf((*MockTopology)(nil).BorderRouters))
+}
+
 // Core mocks base method.
 func (m *MockTopology) Core() bool {
 	m.ctrl.T.Helper()
@@ -79,6 +94,20 @@ func (m *MockTopology) Core() bool {
 func (mr *MockTopologyMockRecorder) Core() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Core", reflect.TypeOf((*MockTopology)(nil).Core))
+}
+
+// EndhostAPI mocks base method.
+func (m *MockTopology) EndhostAPI() map[string]topology.EndhostAPIInfo {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EndhostAPI")
+	ret0, _ := ret[0].(map[string]topology.EndhostAPIInfo)
+	return ret0
+}
+
+// EndhostAPI indicates an expected call of EndhostAPI.
+func (mr *MockTopologyMockRecorder) EndhostAPI() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndhostAPI", reflect.TypeOf((*MockTopology)(nil).EndhostAPI))
 }
 
 // Gateways mocks base method.
