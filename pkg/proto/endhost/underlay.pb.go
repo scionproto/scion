@@ -7,10 +7,6 @@
 package endhost
 
 import (
-	context "context"
-	grpc "google.golang.org/grpc"
-	codes "google.golang.org/grpc/codes"
-	status "google.golang.org/grpc/status"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -542,84 +538,4 @@ func file_proto_endhost_v1_underlay_proto_init() {
 	File_proto_endhost_v1_underlay_proto = out.File
 	file_proto_endhost_v1_underlay_proto_goTypes = nil
 	file_proto_endhost_v1_underlay_proto_depIdxs = nil
-}
-
-// Reference imports to suppress errors if they are not otherwise used.
-var _ context.Context
-var _ grpc.ClientConnInterface
-
-// This is a compile-time assertion to ensure that this generated file
-// is compatible with the grpc package it is being compiled against.
-const _ = grpc.SupportPackageIsVersion6
-
-// UnderlayServiceClient is the client API for UnderlayService service.
-//
-// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://godoc.org/google.golang.org/grpc#ClientConn.NewStream.
-type UnderlayServiceClient interface {
-	ListUnderlays(ctx context.Context, in *ListUnderlaysRequest, opts ...grpc.CallOption) (*ListUnderlaysResponse, error)
-}
-
-type underlayServiceClient struct {
-	cc grpc.ClientConnInterface
-}
-
-func NewUnderlayServiceClient(cc grpc.ClientConnInterface) UnderlayServiceClient {
-	return &underlayServiceClient{cc}
-}
-
-func (c *underlayServiceClient) ListUnderlays(ctx context.Context, in *ListUnderlaysRequest, opts ...grpc.CallOption) (*ListUnderlaysResponse, error) {
-	out := new(ListUnderlaysResponse)
-	err := c.cc.Invoke(ctx, "/scion.endhost.v1.UnderlayService/ListUnderlays", in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// UnderlayServiceServer is the server API for UnderlayService service.
-type UnderlayServiceServer interface {
-	ListUnderlays(context.Context, *ListUnderlaysRequest) (*ListUnderlaysResponse, error)
-}
-
-// UnimplementedUnderlayServiceServer can be embedded to have forward compatible implementations.
-type UnimplementedUnderlayServiceServer struct {
-}
-
-func (*UnimplementedUnderlayServiceServer) ListUnderlays(context.Context, *ListUnderlaysRequest) (*ListUnderlaysResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListUnderlays not implemented")
-}
-
-func RegisterUnderlayServiceServer(s *grpc.Server, srv UnderlayServiceServer) {
-	s.RegisterService(&_UnderlayService_serviceDesc, srv)
-}
-
-func _UnderlayService_ListUnderlays_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListUnderlaysRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(UnderlayServiceServer).ListUnderlays(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: "/scion.endhost.v1.UnderlayService/ListUnderlays",
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(UnderlayServiceServer).ListUnderlays(ctx, req.(*ListUnderlaysRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-var _UnderlayService_serviceDesc = grpc.ServiceDesc{
-	ServiceName: "scion.endhost.v1.UnderlayService",
-	HandlerType: (*UnderlayServiceServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "ListUnderlays",
-			Handler:    _UnderlayService_ListUnderlays_Handler,
-		},
-	},
-	Streams:  []grpc.StreamDesc{},
-	Metadata: "proto/endhost/v1/underlay.proto",
 }

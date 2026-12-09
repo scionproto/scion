@@ -49,7 +49,7 @@ message ListChainsRequest {
     //
     // When paginating, all other parameters provided in
     // ListChainsRequest must match the call that provided
-    // the page token.
+    // the page token. An empty token requests the first page.
     string page_token = 5;
 }
 
@@ -80,7 +80,7 @@ message Chain {
     bytes ca_cert = 3;
 }
 
-   // Request to fetch the TRC for a given ISD.
+// Request to fetch the TRC for a given ISD.
 message GetTrcRequest {
     // ISD of the TRC.
     uint32 isd = 1;

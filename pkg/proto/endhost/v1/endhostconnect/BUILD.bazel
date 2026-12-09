@@ -4,7 +4,7 @@ go_connect_library(
     name = "go_default_library",
     files = [
         "drkey.connect.go",
-        "path.connect.go",
+        "segments.connect.go",
         "trust.connect.go",
         "underlay.connect.go",
     ],

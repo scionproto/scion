@@ -2,16 +2,12 @@
 // versions:
 // 	protoc-gen-go v1.36.11
 // 	protoc        v7.35.1
-// source: proto/endhost/v1/path.proto
+// source: proto/endhost/v1/segments.proto
 
 package endhost
 
 import (
-	context "context"
 	control_plane "github.com/scionproto/scion/pkg/proto/control_plane"
-	grpc "google.golang.org/grpc"
-	codes "google.golang.org/grpc/codes"
-	status "google.golang.org/grpc/status"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -38,7 +34,7 @@ type ListSegmentsRequest struct {
 
 func (x *ListSegmentsRequest) Reset() {
 	*x = ListSegmentsRequest{}
-	mi := &file_proto_endhost_v1_path_proto_msgTypes[0]
+	mi := &file_proto_endhost_v1_segments_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -50,7 +46,7 @@ func (x *ListSegmentsRequest) String() string {
 func (*ListSegmentsRequest) ProtoMessage() {}
 
 func (x *ListSegmentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_endhost_v1_path_proto_msgTypes[0]
+	mi := &file_proto_endhost_v1_segments_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -63,7 +59,7 @@ func (x *ListSegmentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSegmentsRequest.ProtoReflect.Descriptor instead.
 func (*ListSegmentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_endhost_v1_path_proto_rawDescGZIP(), []int{0}
+	return file_proto_endhost_v1_segments_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ListSegmentsRequest) GetSrcIsdAs() uint64 {
@@ -106,7 +102,7 @@ type ListSegmentsResponse struct {
 
 func (x *ListSegmentsResponse) Reset() {
 	*x = ListSegmentsResponse{}
-	mi := &file_proto_endhost_v1_path_proto_msgTypes[1]
+	mi := &file_proto_endhost_v1_segments_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -118,7 +114,7 @@ func (x *ListSegmentsResponse) String() string {
 func (*ListSegmentsResponse) ProtoMessage() {}
 
 func (x *ListSegmentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_endhost_v1_path_proto_msgTypes[1]
+	mi := &file_proto_endhost_v1_segments_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -131,7 +127,7 @@ func (x *ListSegmentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSegmentsResponse.ProtoReflect.Descriptor instead.
 func (*ListSegmentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_endhost_v1_path_proto_rawDescGZIP(), []int{1}
+	return file_proto_endhost_v1_segments_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ListSegmentsResponse) GetUpSegments() []*control_plane.PathSegment {
@@ -162,11 +158,11 @@ func (x *ListSegmentsResponse) GetNextPageToken() string {
 	return ""
 }
 
-var File_proto_endhost_v1_path_proto protoreflect.FileDescriptor
+var File_proto_endhost_v1_segments_proto protoreflect.FileDescriptor
 
-const file_proto_endhost_v1_path_proto_rawDesc = "" +
+const file_proto_endhost_v1_segments_proto_rawDesc = "" +
 	"\n" +
-	"\x1bproto/endhost/v1/path.proto\x12\x10scion.endhost.v1\x1a proto/control_plane/v1/seg.proto\"\x8d\x01\n" +
+	"\x1fproto/endhost/v1/segments.proto\x12\x10scion.endhost.v1\x1a proto/control_plane/v1/seg.proto\"\x8d\x01\n" +
 	"\x13ListSegmentsRequest\x12\x1c\n" +
 	"\n" +
 	"src_isd_as\x18\x01 \x01(\x04R\bsrcIsdAs\x12\x1c\n" +
@@ -185,24 +181,24 @@ const file_proto_endhost_v1_path_proto_rawDesc = "" +
 	"\fListSegments\x12%.scion.endhost.v1.ListSegmentsRequest\x1a&.scion.endhost.v1.ListSegmentsResponse\"\x00B/Z-github.com/scionproto/scion/pkg/proto/endhostb\x06proto3"
 
 var (
-	file_proto_endhost_v1_path_proto_rawDescOnce sync.Once
-	file_proto_endhost_v1_path_proto_rawDescData []byte
+	file_proto_endhost_v1_segments_proto_rawDescOnce sync.Once
+	file_proto_endhost_v1_segments_proto_rawDescData []byte
 )
 
-func file_proto_endhost_v1_path_proto_rawDescGZIP() []byte {
-	file_proto_endhost_v1_path_proto_rawDescOnce.Do(func() {
-		file_proto_endhost_v1_path_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_proto_endhost_v1_path_proto_rawDesc), len(file_proto_endhost_v1_path_proto_rawDesc)))
+func file_proto_endhost_v1_segments_proto_rawDescGZIP() []byte {
+	file_proto_endhost_v1_segments_proto_rawDescOnce.Do(func() {
+		file_proto_endhost_v1_segments_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_proto_endhost_v1_segments_proto_rawDesc), len(file_proto_endhost_v1_segments_proto_rawDesc)))
 	})
-	return file_proto_endhost_v1_path_proto_rawDescData
+	return file_proto_endhost_v1_segments_proto_rawDescData
 }
 
-var file_proto_endhost_v1_path_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
-var file_proto_endhost_v1_path_proto_goTypes = []any{
+var file_proto_endhost_v1_segments_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_proto_endhost_v1_segments_proto_goTypes = []any{
 	(*ListSegmentsRequest)(nil),       // 0: scion.endhost.v1.ListSegmentsRequest
 	(*ListSegmentsResponse)(nil),      // 1: scion.endhost.v1.ListSegmentsResponse
 	(*control_plane.PathSegment)(nil), // 2: proto.control_plane.v1.PathSegment
 }
-var file_proto_endhost_v1_path_proto_depIdxs = []int32{
+var file_proto_endhost_v1_segments_proto_depIdxs = []int32{
 	2, // 0: scion.endhost.v1.ListSegmentsResponse.up_segments:type_name -> proto.control_plane.v1.PathSegment
 	2, // 1: scion.endhost.v1.ListSegmentsResponse.down_segments:type_name -> proto.control_plane.v1.PathSegment
 	2, // 2: scion.endhost.v1.ListSegmentsResponse.core_segments:type_name -> proto.control_plane.v1.PathSegment
@@ -215,106 +211,26 @@ var file_proto_endhost_v1_path_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_proto_endhost_v1_path_proto_init() }
-func file_proto_endhost_v1_path_proto_init() {
-	if File_proto_endhost_v1_path_proto != nil {
+func init() { file_proto_endhost_v1_segments_proto_init() }
+func file_proto_endhost_v1_segments_proto_init() {
+	if File_proto_endhost_v1_segments_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_endhost_v1_path_proto_rawDesc), len(file_proto_endhost_v1_path_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_endhost_v1_segments_proto_rawDesc), len(file_proto_endhost_v1_segments_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_proto_endhost_v1_path_proto_goTypes,
-		DependencyIndexes: file_proto_endhost_v1_path_proto_depIdxs,
-		MessageInfos:      file_proto_endhost_v1_path_proto_msgTypes,
+		GoTypes:           file_proto_endhost_v1_segments_proto_goTypes,
+		DependencyIndexes: file_proto_endhost_v1_segments_proto_depIdxs,
+		MessageInfos:      file_proto_endhost_v1_segments_proto_msgTypes,
 	}.Build()
-	File_proto_endhost_v1_path_proto = out.File
-	file_proto_endhost_v1_path_proto_goTypes = nil
-	file_proto_endhost_v1_path_proto_depIdxs = nil
-}
-
-// Reference imports to suppress errors if they are not otherwise used.
-var _ context.Context
-var _ grpc.ClientConnInterface
-
-// This is a compile-time assertion to ensure that this generated file
-// is compatible with the grpc package it is being compiled against.
-const _ = grpc.SupportPackageIsVersion6
-
-// SegmentsServiceClient is the client API for SegmentsService service.
-//
-// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://godoc.org/google.golang.org/grpc#ClientConn.NewStream.
-type SegmentsServiceClient interface {
-	ListSegments(ctx context.Context, in *ListSegmentsRequest, opts ...grpc.CallOption) (*ListSegmentsResponse, error)
-}
-
-type segmentsServiceClient struct {
-	cc grpc.ClientConnInterface
-}
-
-func NewSegmentsServiceClient(cc grpc.ClientConnInterface) SegmentsServiceClient {
-	return &segmentsServiceClient{cc}
-}
-
-func (c *segmentsServiceClient) ListSegments(ctx context.Context, in *ListSegmentsRequest, opts ...grpc.CallOption) (*ListSegmentsResponse, error) {
-	out := new(ListSegmentsResponse)
-	err := c.cc.Invoke(ctx, "/scion.endhost.v1.SegmentsService/ListSegments", in, out, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// SegmentsServiceServer is the server API for SegmentsService service.
-type SegmentsServiceServer interface {
-	ListSegments(context.Context, *ListSegmentsRequest) (*ListSegmentsResponse, error)
-}
-
-// UnimplementedSegmentsServiceServer can be embedded to have forward compatible implementations.
-type UnimplementedSegmentsServiceServer struct {
-}
-
-func (*UnimplementedSegmentsServiceServer) ListSegments(context.Context, *ListSegmentsRequest) (*ListSegmentsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ListSegments not implemented")
-}
-
-func RegisterSegmentsServiceServer(s *grpc.Server, srv SegmentsServiceServer) {
-	s.RegisterService(&_SegmentsService_serviceDesc, srv)
-}
-
-func _SegmentsService_ListSegments_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListSegmentsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(SegmentsServiceServer).ListSegments(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: "/scion.endhost.v1.SegmentsService/ListSegments",
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(SegmentsServiceServer).ListSegments(ctx, req.(*ListSegmentsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-var _SegmentsService_serviceDesc = grpc.ServiceDesc{
-	ServiceName: "scion.endhost.v1.SegmentsService",
-	HandlerType: (*SegmentsServiceServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "ListSegments",
-			Handler:    _SegmentsService_ListSegments_Handler,
-		},
-	},
-	Streams:  []grpc.StreamDesc{},
-	Metadata: "proto/endhost/v1/path.proto",
+	File_proto_endhost_v1_segments_proto = out.File
+	file_proto_endhost_v1_segments_proto_goTypes = nil
+	file_proto_endhost_v1_segments_proto_depIdxs = nil
 }

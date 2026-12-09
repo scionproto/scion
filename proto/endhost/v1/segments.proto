@@ -43,11 +43,11 @@ message ListSegmentsRequest {
     //
     // When paginating, all other parameters provided in
     // ListSegmentsRequest must match the call that provided
-    // the page token. An empty token indicates that no more pages are available.
+    // the page token. An empty token requests the first page.
     string page_token = 4;
 }
 
-// ListSegmentsReponse includes up, down, and core path segments that
+// ListSegmentsResponse includes up, down, and core path segments that
 // can be combined to end-to-end paths.
 message ListSegmentsResponse {
     // The list of returned up path segments.

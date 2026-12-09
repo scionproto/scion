@@ -59,7 +59,7 @@ message LocalAs {
     // The maximum size in bytes of a SCION packet (SCION headers and payload)
     // inside the AS.
     uint32 mtu = 2;
-  }
+}
 
 // Router represents a SCION routers internal interface and the associated SCION interface IDs.
 message Router {
@@ -74,10 +74,10 @@ message Router {
 
     // PortRange is an inclusive range of ports. A range with start > end is empty.
     message PortRange {
-      // The lowest port in the range.
-      uint32 start = 1;
-      // The highest port in the range.
-      uint32 end = 2;
+        // The lowest port in the range.
+        uint32 start = 1;
+        // The highest port in the range.
+        uint32 end = 2;
     }
 
     // The direct ports of the router. For a UDP/SCION packet with a destination port in
