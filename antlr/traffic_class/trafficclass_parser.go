@@ -32,13 +32,12 @@ var TrafficClassParserStaticData struct {
 func trafficclassParserInit() {
 	staticData := &TrafficClassParserStaticData
 	staticData.LiteralNames = []string{
-		"", "'='", "'=0x'", "'-'", "'cls='", "'('", "','", "')'", "'true'",
-		"'false'",
+		"", "'='", "'=0x'", "'-'", "'('", "','", "')'", "'true'", "'false'",
 	}
 	staticData.SymbolicNames = []string{
-		"", "", "", "", "", "", "", "", "", "", "WHITESPACE", "DIGITS", "HEX_DIGITS",
+		"", "", "", "", "", "", "", "", "", "WHITESPACE", "DIGITS", "HEX_DIGITS",
 		"NET", "ANY", "ALL", "NOT", "BOOL", "SRC", "DST", "DSCP", "TOS", "PROTOCOL",
-		"SRCPORT", "DSTPORT", "STRING",
+		"SRCPORT", "DSTPORT", "CLS_REF", "STRING",
 	}
 	staticData.RuleNames = []string{
 		"matchSrc", "matchDst", "matchDSCP", "matchTOS", "matchProtocol", "matchSrcPort",
@@ -48,61 +47,60 @@ func trafficclassParserInit() {
 	}
 	staticData.PredictionContextCache = antlr.NewPredictionContextCache()
 	staticData.serializedATN = []int32{
-		4, 1, 25, 138, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
+		4, 1, 25, 137, 2, 0, 7, 0, 2, 1, 7, 1, 2, 2, 7, 2, 2, 3, 7, 3, 2, 4, 7,
 		4, 2, 5, 7, 5, 2, 6, 7, 6, 2, 7, 7, 7, 2, 8, 7, 8, 2, 9, 7, 9, 2, 10, 7,
 		10, 2, 11, 7, 11, 2, 12, 7, 12, 2, 13, 7, 13, 2, 14, 7, 14, 2, 15, 7, 15,
 		2, 16, 7, 16, 2, 17, 7, 17, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1,
 		1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 3, 1, 3, 1, 3, 1, 3, 1, 4, 1, 4, 1, 4, 1,
 		4, 1, 5, 1, 5, 1, 5, 1, 5, 1, 6, 1, 6, 1, 6, 1, 6, 1, 6, 1, 6, 1, 7, 1,
-		7, 1, 7, 1, 7, 1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 1, 9, 1, 9, 1, 9, 1,
-		10, 1, 10, 1, 10, 1, 10, 1, 10, 5, 10, 85, 8, 10, 10, 10, 12, 10, 88, 9,
-		10, 1, 10, 1, 10, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 5, 11, 97, 8, 11,
-		10, 11, 12, 11, 100, 9, 11, 1, 11, 1, 11, 1, 12, 1, 12, 1, 12, 1, 12, 1,
-		12, 1, 13, 1, 13, 1, 13, 1, 13, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 3, 14,
-		118, 8, 14, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15, 124, 8, 15, 1, 16, 1, 16,
-		1, 16, 1, 16, 1, 16, 1, 16, 1, 16, 3, 16, 133, 8, 16, 1, 17, 1, 17, 1,
-		17, 1, 17, 0, 0, 18, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26,
-		28, 30, 32, 34, 0, 2, 1, 0, 11, 12, 1, 0, 8, 9, 134, 0, 36, 1, 0, 0, 0,
-		2, 40, 1, 0, 0, 0, 4, 44, 1, 0, 0, 0, 6, 48, 1, 0, 0, 0, 8, 52, 1, 0, 0,
-		0, 10, 56, 1, 0, 0, 0, 12, 60, 1, 0, 0, 0, 14, 66, 1, 0, 0, 0, 16, 70,
-		1, 0, 0, 0, 18, 76, 1, 0, 0, 0, 20, 79, 1, 0, 0, 0, 22, 91, 1, 0, 0, 0,
-		24, 103, 1, 0, 0, 0, 26, 108, 1, 0, 0, 0, 28, 117, 1, 0, 0, 0, 30, 123,
-		1, 0, 0, 0, 32, 132, 1, 0, 0, 0, 34, 134, 1, 0, 0, 0, 36, 37, 5, 18, 0,
-		0, 37, 38, 5, 1, 0, 0, 38, 39, 5, 13, 0, 0, 39, 1, 1, 0, 0, 0, 40, 41,
-		5, 19, 0, 0, 41, 42, 5, 1, 0, 0, 42, 43, 5, 13, 0, 0, 43, 3, 1, 0, 0, 0,
-		44, 45, 5, 20, 0, 0, 45, 46, 5, 2, 0, 0, 46, 47, 7, 0, 0, 0, 47, 5, 1,
-		0, 0, 0, 48, 49, 5, 21, 0, 0, 49, 50, 5, 2, 0, 0, 50, 51, 7, 0, 0, 0, 51,
-		7, 1, 0, 0, 0, 52, 53, 5, 22, 0, 0, 53, 54, 5, 1, 0, 0, 54, 55, 5, 25,
-		0, 0, 55, 9, 1, 0, 0, 0, 56, 57, 5, 23, 0, 0, 57, 58, 5, 1, 0, 0, 58, 59,
-		5, 11, 0, 0, 59, 11, 1, 0, 0, 0, 60, 61, 5, 23, 0, 0, 61, 62, 5, 1, 0,
-		0, 62, 63, 5, 11, 0, 0, 63, 64, 5, 3, 0, 0, 64, 65, 5, 11, 0, 0, 65, 13,
-		1, 0, 0, 0, 66, 67, 5, 24, 0, 0, 67, 68, 5, 1, 0, 0, 68, 69, 5, 11, 0,
-		0, 69, 15, 1, 0, 0, 0, 70, 71, 5, 24, 0, 0, 71, 72, 5, 1, 0, 0, 72, 73,
-		5, 11, 0, 0, 73, 74, 5, 3, 0, 0, 74, 75, 5, 11, 0, 0, 75, 17, 1, 0, 0,
-		0, 76, 77, 5, 4, 0, 0, 77, 78, 5, 11, 0, 0, 78, 19, 1, 0, 0, 0, 79, 80,
-		5, 14, 0, 0, 80, 81, 5, 5, 0, 0, 81, 86, 3, 32, 16, 0, 82, 83, 5, 6, 0,
-		0, 83, 85, 3, 32, 16, 0, 84, 82, 1, 0, 0, 0, 85, 88, 1, 0, 0, 0, 86, 84,
-		1, 0, 0, 0, 86, 87, 1, 0, 0, 0, 87, 89, 1, 0, 0, 0, 88, 86, 1, 0, 0, 0,
-		89, 90, 5, 7, 0, 0, 90, 21, 1, 0, 0, 0, 91, 92, 5, 15, 0, 0, 92, 93, 5,
-		5, 0, 0, 93, 98, 3, 32, 16, 0, 94, 95, 5, 6, 0, 0, 95, 97, 3, 32, 16, 0,
-		96, 94, 1, 0, 0, 0, 97, 100, 1, 0, 0, 0, 98, 96, 1, 0, 0, 0, 98, 99, 1,
-		0, 0, 0, 99, 101, 1, 0, 0, 0, 100, 98, 1, 0, 0, 0, 101, 102, 5, 7, 0, 0,
-		102, 23, 1, 0, 0, 0, 103, 104, 5, 16, 0, 0, 104, 105, 5, 5, 0, 0, 105,
-		106, 3, 32, 16, 0, 106, 107, 5, 7, 0, 0, 107, 25, 1, 0, 0, 0, 108, 109,
-		5, 17, 0, 0, 109, 110, 5, 1, 0, 0, 110, 111, 7, 1, 0, 0, 111, 27, 1, 0,
-		0, 0, 112, 118, 3, 0, 0, 0, 113, 118, 3, 2, 1, 0, 114, 118, 3, 4, 2, 0,
-		115, 118, 3, 6, 3, 0, 116, 118, 3, 8, 4, 0, 117, 112, 1, 0, 0, 0, 117,
-		113, 1, 0, 0, 0, 117, 114, 1, 0, 0, 0, 117, 115, 1, 0, 0, 0, 117, 116,
-		1, 0, 0, 0, 118, 29, 1, 0, 0, 0, 119, 124, 3, 10, 5, 0, 120, 124, 3, 12,
-		6, 0, 121, 124, 3, 14, 7, 0, 122, 124, 3, 16, 8, 0, 123, 119, 1, 0, 0,
-		0, 123, 120, 1, 0, 0, 0, 123, 121, 1, 0, 0, 0, 123, 122, 1, 0, 0, 0, 124,
-		31, 1, 0, 0, 0, 125, 133, 3, 22, 11, 0, 126, 133, 3, 20, 10, 0, 127, 133,
-		3, 24, 12, 0, 128, 133, 3, 28, 14, 0, 129, 133, 3, 30, 15, 0, 130, 133,
-		3, 18, 9, 0, 131, 133, 3, 26, 13, 0, 132, 125, 1, 0, 0, 0, 132, 126, 1,
-		0, 0, 0, 132, 127, 1, 0, 0, 0, 132, 128, 1, 0, 0, 0, 132, 129, 1, 0, 0,
-		0, 132, 130, 1, 0, 0, 0, 132, 131, 1, 0, 0, 0, 133, 33, 1, 0, 0, 0, 134,
-		135, 3, 32, 16, 0, 135, 136, 5, 0, 0, 1, 136, 35, 1, 0, 0, 0, 5, 86, 98,
-		117, 123, 132,
+		7, 1, 7, 1, 7, 1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 1, 8, 1, 9, 1, 9, 1, 10, 1,
+		10, 1, 10, 1, 10, 1, 10, 5, 10, 84, 8, 10, 10, 10, 12, 10, 87, 9, 10, 1,
+		10, 1, 10, 1, 11, 1, 11, 1, 11, 1, 11, 1, 11, 5, 11, 96, 8, 11, 10, 11,
+		12, 11, 99, 9, 11, 1, 11, 1, 11, 1, 12, 1, 12, 1, 12, 1, 12, 1, 12, 1,
+		13, 1, 13, 1, 13, 1, 13, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 3, 14, 117,
+		8, 14, 1, 15, 1, 15, 1, 15, 1, 15, 3, 15, 123, 8, 15, 1, 16, 1, 16, 1,
+		16, 1, 16, 1, 16, 1, 16, 1, 16, 3, 16, 132, 8, 16, 1, 17, 1, 17, 1, 17,
+		1, 17, 0, 0, 18, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28,
+		30, 32, 34, 0, 2, 1, 0, 10, 11, 1, 0, 7, 8, 133, 0, 36, 1, 0, 0, 0, 2,
+		40, 1, 0, 0, 0, 4, 44, 1, 0, 0, 0, 6, 48, 1, 0, 0, 0, 8, 52, 1, 0, 0, 0,
+		10, 56, 1, 0, 0, 0, 12, 60, 1, 0, 0, 0, 14, 66, 1, 0, 0, 0, 16, 70, 1,
+		0, 0, 0, 18, 76, 1, 0, 0, 0, 20, 78, 1, 0, 0, 0, 22, 90, 1, 0, 0, 0, 24,
+		102, 1, 0, 0, 0, 26, 107, 1, 0, 0, 0, 28, 116, 1, 0, 0, 0, 30, 122, 1,
+		0, 0, 0, 32, 131, 1, 0, 0, 0, 34, 133, 1, 0, 0, 0, 36, 37, 5, 17, 0, 0,
+		37, 38, 5, 1, 0, 0, 38, 39, 5, 12, 0, 0, 39, 1, 1, 0, 0, 0, 40, 41, 5,
+		18, 0, 0, 41, 42, 5, 1, 0, 0, 42, 43, 5, 12, 0, 0, 43, 3, 1, 0, 0, 0, 44,
+		45, 5, 19, 0, 0, 45, 46, 5, 2, 0, 0, 46, 47, 7, 0, 0, 0, 47, 5, 1, 0, 0,
+		0, 48, 49, 5, 20, 0, 0, 49, 50, 5, 2, 0, 0, 50, 51, 7, 0, 0, 0, 51, 7,
+		1, 0, 0, 0, 52, 53, 5, 21, 0, 0, 53, 54, 5, 1, 0, 0, 54, 55, 5, 25, 0,
+		0, 55, 9, 1, 0, 0, 0, 56, 57, 5, 22, 0, 0, 57, 58, 5, 1, 0, 0, 58, 59,
+		5, 10, 0, 0, 59, 11, 1, 0, 0, 0, 60, 61, 5, 22, 0, 0, 61, 62, 5, 1, 0,
+		0, 62, 63, 5, 10, 0, 0, 63, 64, 5, 3, 0, 0, 64, 65, 5, 10, 0, 0, 65, 13,
+		1, 0, 0, 0, 66, 67, 5, 23, 0, 0, 67, 68, 5, 1, 0, 0, 68, 69, 5, 10, 0,
+		0, 69, 15, 1, 0, 0, 0, 70, 71, 5, 23, 0, 0, 71, 72, 5, 1, 0, 0, 72, 73,
+		5, 10, 0, 0, 73, 74, 5, 3, 0, 0, 74, 75, 5, 10, 0, 0, 75, 17, 1, 0, 0,
+		0, 76, 77, 5, 24, 0, 0, 77, 19, 1, 0, 0, 0, 78, 79, 5, 13, 0, 0, 79, 80,
+		5, 4, 0, 0, 80, 85, 3, 32, 16, 0, 81, 82, 5, 5, 0, 0, 82, 84, 3, 32, 16,
+		0, 83, 81, 1, 0, 0, 0, 84, 87, 1, 0, 0, 0, 85, 83, 1, 0, 0, 0, 85, 86,
+		1, 0, 0, 0, 86, 88, 1, 0, 0, 0, 87, 85, 1, 0, 0, 0, 88, 89, 5, 6, 0, 0,
+		89, 21, 1, 0, 0, 0, 90, 91, 5, 14, 0, 0, 91, 92, 5, 4, 0, 0, 92, 97, 3,
+		32, 16, 0, 93, 94, 5, 5, 0, 0, 94, 96, 3, 32, 16, 0, 95, 93, 1, 0, 0, 0,
+		96, 99, 1, 0, 0, 0, 97, 95, 1, 0, 0, 0, 97, 98, 1, 0, 0, 0, 98, 100, 1,
+		0, 0, 0, 99, 97, 1, 0, 0, 0, 100, 101, 5, 6, 0, 0, 101, 23, 1, 0, 0, 0,
+		102, 103, 5, 15, 0, 0, 103, 104, 5, 4, 0, 0, 104, 105, 3, 32, 16, 0, 105,
+		106, 5, 6, 0, 0, 106, 25, 1, 0, 0, 0, 107, 108, 5, 16, 0, 0, 108, 109,
+		5, 1, 0, 0, 109, 110, 7, 1, 0, 0, 110, 27, 1, 0, 0, 0, 111, 117, 3, 0,
+		0, 0, 112, 117, 3, 2, 1, 0, 113, 117, 3, 4, 2, 0, 114, 117, 3, 6, 3, 0,
+		115, 117, 3, 8, 4, 0, 116, 111, 1, 0, 0, 0, 116, 112, 1, 0, 0, 0, 116,
+		113, 1, 0, 0, 0, 116, 114, 1, 0, 0, 0, 116, 115, 1, 0, 0, 0, 117, 29, 1,
+		0, 0, 0, 118, 123, 3, 10, 5, 0, 119, 123, 3, 12, 6, 0, 120, 123, 3, 14,
+		7, 0, 121, 123, 3, 16, 8, 0, 122, 118, 1, 0, 0, 0, 122, 119, 1, 0, 0, 0,
+		122, 120, 1, 0, 0, 0, 122, 121, 1, 0, 0, 0, 123, 31, 1, 0, 0, 0, 124, 132,
+		3, 22, 11, 0, 125, 132, 3, 20, 10, 0, 126, 132, 3, 24, 12, 0, 127, 132,
+		3, 28, 14, 0, 128, 132, 3, 30, 15, 0, 129, 132, 3, 18, 9, 0, 130, 132,
+		3, 26, 13, 0, 131, 124, 1, 0, 0, 0, 131, 125, 1, 0, 0, 0, 131, 126, 1,
+		0, 0, 0, 131, 127, 1, 0, 0, 0, 131, 128, 1, 0, 0, 0, 131, 129, 1, 0, 0,
+		0, 131, 130, 1, 0, 0, 0, 132, 33, 1, 0, 0, 0, 133, 134, 3, 32, 16, 0, 134,
+		135, 5, 0, 0, 1, 135, 35, 1, 0, 0, 0, 5, 85, 97, 116, 122, 131,
 	}
 	deserializer := antlr.NewATNDeserializer(nil)
 	staticData.atn = deserializer.Deserialize(staticData.serializedATN)
@@ -149,22 +147,22 @@ const (
 	TrafficClassParserT__5       = 6
 	TrafficClassParserT__6       = 7
 	TrafficClassParserT__7       = 8
-	TrafficClassParserT__8       = 9
-	TrafficClassParserWHITESPACE = 10
-	TrafficClassParserDIGITS     = 11
-	TrafficClassParserHEX_DIGITS = 12
-	TrafficClassParserNET        = 13
-	TrafficClassParserANY        = 14
-	TrafficClassParserALL        = 15
-	TrafficClassParserNOT        = 16
-	TrafficClassParserBOOL       = 17
-	TrafficClassParserSRC        = 18
-	TrafficClassParserDST        = 19
-	TrafficClassParserDSCP       = 20
-	TrafficClassParserTOS        = 21
-	TrafficClassParserPROTOCOL   = 22
-	TrafficClassParserSRCPORT    = 23
-	TrafficClassParserDSTPORT    = 24
+	TrafficClassParserWHITESPACE = 9
+	TrafficClassParserDIGITS     = 10
+	TrafficClassParserHEX_DIGITS = 11
+	TrafficClassParserNET        = 12
+	TrafficClassParserANY        = 13
+	TrafficClassParserALL        = 14
+	TrafficClassParserNOT        = 15
+	TrafficClassParserBOOL       = 16
+	TrafficClassParserSRC        = 17
+	TrafficClassParserDST        = 18
+	TrafficClassParserDSCP       = 19
+	TrafficClassParserTOS        = 20
+	TrafficClassParserPROTOCOL   = 21
+	TrafficClassParserSRCPORT    = 22
+	TrafficClassParserDSTPORT    = 23
+	TrafficClassParserCLS_REF    = 24
 	TrafficClassParserSTRING     = 25
 )
 
@@ -1313,7 +1311,7 @@ type ICondClsContext interface {
 	GetParser() antlr.Parser
 
 	// Getter signatures
-	DIGITS() antlr.TerminalNode
+	CLS_REF() antlr.TerminalNode
 
 	// IsCondClsContext differentiates from other interfaces.
 	IsCondClsContext()
@@ -1351,8 +1349,8 @@ func NewCondClsContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 
 func (s *CondClsContext) GetParser() antlr.Parser { return s.parser }
 
-func (s *CondClsContext) DIGITS() antlr.TerminalNode {
-	return s.GetToken(TrafficClassParserDIGITS, 0)
+func (s *CondClsContext) CLS_REF() antlr.TerminalNode {
+	return s.GetToken(TrafficClassParserCLS_REF, 0)
 }
 
 func (s *CondClsContext) GetRuleContext() antlr.RuleContext {
@@ -1381,15 +1379,7 @@ func (p *TrafficClassParser) CondCls() (localctx ICondClsContext) {
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(76)
-		p.Match(TrafficClassParserT__3)
-		if p.HasError() {
-			// Recognition error - abort rule
-			goto errorExit
-		}
-	}
-	{
-		p.SetState(77)
-		p.Match(TrafficClassParserDIGITS)
+		p.Match(TrafficClassParserCLS_REF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1529,7 +1519,7 @@ func (p *TrafficClassParser) CondAny() (localctx ICondAnyContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(79)
+		p.SetState(78)
 		p.Match(TrafficClassParserANY)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1537,39 +1527,39 @@ func (p *TrafficClassParser) CondAny() (localctx ICondAnyContext) {
 		}
 	}
 	{
-		p.SetState(80)
-		p.Match(TrafficClassParserT__4)
+		p.SetState(79)
+		p.Match(TrafficClassParserT__3)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	{
-		p.SetState(81)
+		p.SetState(80)
 		p.Cond()
 	}
-	p.SetState(86)
+	p.SetState(85)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 	_la = p.GetTokenStream().LA(1)
 
-	for _la == TrafficClassParserT__5 {
+	for _la == TrafficClassParserT__4 {
 		{
-			p.SetState(82)
-			p.Match(TrafficClassParserT__5)
+			p.SetState(81)
+			p.Match(TrafficClassParserT__4)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		{
-			p.SetState(83)
+			p.SetState(82)
 			p.Cond()
 		}
 
-		p.SetState(88)
+		p.SetState(87)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1577,8 +1567,8 @@ func (p *TrafficClassParser) CondAny() (localctx ICondAnyContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(89)
-		p.Match(TrafficClassParserT__6)
+		p.SetState(88)
+		p.Match(TrafficClassParserT__5)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1718,7 +1708,7 @@ func (p *TrafficClassParser) CondAll() (localctx ICondAllContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(91)
+		p.SetState(90)
 		p.Match(TrafficClassParserALL)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1726,39 +1716,39 @@ func (p *TrafficClassParser) CondAll() (localctx ICondAllContext) {
 		}
 	}
 	{
-		p.SetState(92)
-		p.Match(TrafficClassParserT__4)
+		p.SetState(91)
+		p.Match(TrafficClassParserT__3)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	{
-		p.SetState(93)
+		p.SetState(92)
 		p.Cond()
 	}
-	p.SetState(98)
+	p.SetState(97)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
 	}
 	_la = p.GetTokenStream().LA(1)
 
-	for _la == TrafficClassParserT__5 {
+	for _la == TrafficClassParserT__4 {
 		{
-			p.SetState(94)
-			p.Match(TrafficClassParserT__5)
+			p.SetState(93)
+			p.Match(TrafficClassParserT__4)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
 			}
 		}
 		{
-			p.SetState(95)
+			p.SetState(94)
 			p.Cond()
 		}
 
-		p.SetState(100)
+		p.SetState(99)
 		p.GetErrorHandler().Sync(p)
 		if p.HasError() {
 			goto errorExit
@@ -1766,8 +1756,8 @@ func (p *TrafficClassParser) CondAll() (localctx ICondAllContext) {
 		_la = p.GetTokenStream().LA(1)
 	}
 	{
-		p.SetState(101)
-		p.Match(TrafficClassParserT__6)
+		p.SetState(100)
+		p.Match(TrafficClassParserT__5)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1879,7 +1869,7 @@ func (p *TrafficClassParser) CondNot() (localctx ICondNotContext) {
 	p.EnterRule(localctx, 24, TrafficClassParserRULE_condNot)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(103)
+		p.SetState(102)
 		p.Match(TrafficClassParserNOT)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -1887,20 +1877,20 @@ func (p *TrafficClassParser) CondNot() (localctx ICondNotContext) {
 		}
 	}
 	{
-		p.SetState(104)
-		p.Match(TrafficClassParserT__4)
+		p.SetState(103)
+		p.Match(TrafficClassParserT__3)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	{
-		p.SetState(105)
+		p.SetState(104)
 		p.Cond()
 	}
 	{
-		p.SetState(106)
-		p.Match(TrafficClassParserT__6)
+		p.SetState(105)
+		p.Match(TrafficClassParserT__5)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1997,7 +1987,7 @@ func (p *TrafficClassParser) CondBool() (localctx ICondBoolContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(108)
+		p.SetState(107)
 		p.Match(TrafficClassParserBOOL)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2005,7 +1995,7 @@ func (p *TrafficClassParser) CondBool() (localctx ICondBoolContext) {
 		}
 	}
 	{
-		p.SetState(109)
+		p.SetState(108)
 		p.Match(TrafficClassParserT__0)
 		if p.HasError() {
 			// Recognition error - abort rule
@@ -2013,10 +2003,10 @@ func (p *TrafficClassParser) CondBool() (localctx ICondBoolContext) {
 		}
 	}
 	{
-		p.SetState(110)
+		p.SetState(109)
 		_la = p.GetTokenStream().LA(1)
 
-		if !(_la == TrafficClassParserT__7 || _la == TrafficClassParserT__8) {
+		if !(_la == TrafficClassParserT__6 || _la == TrafficClassParserT__7) {
 			p.GetErrorHandler().RecoverInline(p)
 		} else {
 			p.GetErrorHandler().ReportMatch(p)
@@ -2190,7 +2180,7 @@ func (s *CondIPv4Context) ExitRule(listener antlr.ParseTreeListener) {
 func (p *TrafficClassParser) CondIPv4() (localctx ICondIPv4Context) {
 	localctx = NewCondIPv4Context(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 28, TrafficClassParserRULE_condIPv4)
-	p.SetState(117)
+	p.SetState(116)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2200,35 +2190,35 @@ func (p *TrafficClassParser) CondIPv4() (localctx ICondIPv4Context) {
 	case TrafficClassParserSRC:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(112)
+			p.SetState(111)
 			p.MatchSrc()
 		}
 
 	case TrafficClassParserDST:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(113)
+			p.SetState(112)
 			p.MatchDst()
 		}
 
 	case TrafficClassParserDSCP:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(114)
+			p.SetState(113)
 			p.MatchDSCP()
 		}
 
 	case TrafficClassParserTOS:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(115)
+			p.SetState(114)
 			p.MatchTOS()
 		}
 
 	case TrafficClassParserPROTOCOL:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(116)
+			p.SetState(115)
 			p.MatchProtocol()
 		}
 
@@ -2386,7 +2376,7 @@ func (s *CondPortContext) ExitRule(listener antlr.ParseTreeListener) {
 func (p *TrafficClassParser) CondPort() (localctx ICondPortContext) {
 	localctx = NewCondPortContext(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 30, TrafficClassParserRULE_condPort)
-	p.SetState(123)
+	p.SetState(122)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2396,28 +2386,28 @@ func (p *TrafficClassParser) CondPort() (localctx ICondPortContext) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(119)
+			p.SetState(118)
 			p.MatchSrcPort()
 		}
 
 	case 2:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(120)
+			p.SetState(119)
 			p.MatchSrcPortRange()
 		}
 
 	case 3:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(121)
+			p.SetState(120)
 			p.MatchDstPort()
 		}
 
 	case 4:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(122)
+			p.SetState(121)
 			p.MatchDstPortRange()
 		}
 
@@ -2625,7 +2615,7 @@ func (s *CondContext) ExitRule(listener antlr.ParseTreeListener) {
 func (p *TrafficClassParser) Cond() (localctx ICondContext) {
 	localctx = NewCondContext(p, p.GetParserRuleContext(), p.GetState())
 	p.EnterRule(localctx, 32, TrafficClassParserRULE_cond)
-	p.SetState(132)
+	p.SetState(131)
 	p.GetErrorHandler().Sync(p)
 	if p.HasError() {
 		goto errorExit
@@ -2635,49 +2625,49 @@ func (p *TrafficClassParser) Cond() (localctx ICondContext) {
 	case TrafficClassParserALL:
 		p.EnterOuterAlt(localctx, 1)
 		{
-			p.SetState(125)
+			p.SetState(124)
 			p.CondAll()
 		}
 
 	case TrafficClassParserANY:
 		p.EnterOuterAlt(localctx, 2)
 		{
-			p.SetState(126)
+			p.SetState(125)
 			p.CondAny()
 		}
 
 	case TrafficClassParserNOT:
 		p.EnterOuterAlt(localctx, 3)
 		{
-			p.SetState(127)
+			p.SetState(126)
 			p.CondNot()
 		}
 
 	case TrafficClassParserSRC, TrafficClassParserDST, TrafficClassParserDSCP, TrafficClassParserTOS, TrafficClassParserPROTOCOL:
 		p.EnterOuterAlt(localctx, 4)
 		{
-			p.SetState(128)
+			p.SetState(127)
 			p.CondIPv4()
 		}
 
 	case TrafficClassParserSRCPORT, TrafficClassParserDSTPORT:
 		p.EnterOuterAlt(localctx, 5)
 		{
-			p.SetState(129)
+			p.SetState(128)
 			p.CondPort()
 		}
 
-	case TrafficClassParserT__3:
+	case TrafficClassParserCLS_REF:
 		p.EnterOuterAlt(localctx, 6)
 		{
-			p.SetState(130)
+			p.SetState(129)
 			p.CondCls()
 		}
 
 	case TrafficClassParserBOOL:
 		p.EnterOuterAlt(localctx, 7)
 		{
-			p.SetState(131)
+			p.SetState(130)
 			p.CondBool()
 		}
 
@@ -2791,11 +2781,11 @@ func (p *TrafficClassParser) TrafficClass() (localctx ITrafficClassContext) {
 	p.EnterRule(localctx, 34, TrafficClassParserRULE_trafficClass)
 	p.EnterOuterAlt(localctx, 1)
 	{
-		p.SetState(134)
+		p.SetState(133)
 		p.Cond()
 	}
 	{
-		p.SetState(135)
+		p.SetState(134)
 		p.Match(TrafficClassParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule

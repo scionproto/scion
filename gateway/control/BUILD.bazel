@@ -52,6 +52,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "aggregator_test.go",
+        "classpriority_test.go",
         "configpublisher_test.go",
         "engine_test.go",
         "enginecontroller_test.go",
@@ -76,6 +77,7 @@ go_test(
     embed = [":go_default_library"],
     deps = [
         "//gateway/control/mock_control:go_default_library",
+        "//gateway/dataplane:go_default_library",
         "//gateway/pathhealth:go_default_library",
         "//gateway/pathhealth/policies:go_default_library",
         "//gateway/pktcls:go_default_library",
@@ -94,6 +96,7 @@ go_test(
         "//private/path/pathpol:go_default_library",
         "@com_github_golang_mock//gomock:go_default_library",
         "@com_github_gopacket_gopacket//:go_default_library",
+        "@com_github_gopacket_gopacket//layers:go_default_library",
         "@com_github_stretchr_testify//assert:go_default_library",
         "@com_github_stretchr_testify//require:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
