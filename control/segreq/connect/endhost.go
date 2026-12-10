@@ -102,7 +102,7 @@ func (s EndhostServer) listSegments(ctx context.Context,
 	case err != nil:
 		logger.Debug("Failed to get path segments", "err", err)
 		s.updateMetric(span, segfetcher.ErrToMetricsLabel(err), err)
-		return nil, err
+		return nil, connect.NewError(backendErrorCode(err), err)
 	}
 	sent := len(res.UpSegments) + len(res.CoreSegments) + len(res.DownSegments)
 	logger.Debug("Replied with segments", "up", len(res.UpSegments),
@@ -111,6 +111,19 @@ func (s EndhostServer) listSegments(ctx context.Context,
 	s.updateMetric(span, prom.Success, nil)
 	s.incSegmentsSent(sent)
 	return res, nil
+}
+
+// backendErrorCode returns the code for an error of the path lookup. Apart from
+// canceled requests, the backend is unavailable.
+func backendErrorCode(err error) connect.Code {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return connect.CodeCanceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.CodeDeadlineExceeded
+	default:
+		return connect.CodeUnavailable
+	}
 }
 
 // validateRequest checks that src is the local AS and dst is not a wildcard.
@@ -149,35 +162,41 @@ type pathSource struct {
 // Paths returns the paths from the PathStore. If they are not cached, it looks
 // up the segments to dst and combines them into paths.
 func (p pathSource) Paths(ctx context.Context) (segreq.SortedPaths, error) {
-	s, dst := p.server, p.dst
-	return s.PathStore.GetOrCompute(ctx, dst, func(ctx context.Context) (
+	return p.server.PathStore.GetOrCompute(ctx, p.dst, func(ctx context.Context) (
 		[]segreq.CombinedPath, error) {
 
-		splitter := segreq.NewSplitter(s.LocalIA, s.IsCore, s.Inspector, s.PathDB)
-		reqs, err := splitter.Split(ctx, dst)
+		paths, err := p.combine(ctx)
+		return paths, err
+	})
+}
+
+// combine looks up the segments to dst and combines them into paths.
+func (p pathSource) combine(ctx context.Context) ([]segreq.CombinedPath, error) {
+	s, dst := p.server, p.dst
+	splitter := segreq.NewSplitter(s.LocalIA, s.IsCore, s.Inspector, s.PathDB)
+	reqs, err := splitter.Split(ctx, dst)
+	if err != nil {
+		return nil, err
+	}
+	var ups, cores, downs []*seg.PathSegment
+	for _, req := range reqs {
+		segs, err := s.Lookuper.LookupSegments(ctx, req.Src, req.Dst)
 		if err != nil {
 			return nil, err
 		}
-		var ups, cores, downs []*seg.PathSegment
-		for _, req := range reqs {
-			segs, err := s.Lookuper.LookupSegments(ctx, req.Src, req.Dst)
-			if err != nil {
-				return nil, err
-			}
-			for _, meta := range segs {
-				switch meta.Type {
-				case seg.TypeUp:
-					ups = append(ups, meta.Segment)
-				case seg.TypeCore:
-					cores = append(cores, meta.Segment)
-				case seg.TypeDown:
-					downs = append(downs, meta.Segment)
-				}
+		for _, meta := range segs {
+			switch meta.Type {
+			case seg.TypeUp:
+				ups = append(ups, meta.Segment)
+			case seg.TypeCore:
+				cores = append(cores, meta.Segment)
+			case seg.TypeDown:
+				downs = append(downs, meta.Segment)
 			}
 		}
-		validUntil := time.Now().Add(segreq.MinSegmentLifetime)
-		return segreq.CombineSegments(s.LocalIA, dst, validUntil, ups, cores, downs), nil
-	})
+	}
+	validUntil := time.Now().Add(segreq.MinSegmentLifetime)
+	return segreq.CombineSegments(s.LocalIA, dst, validUntil, ups, cores, downs), nil
 }
 
 // Segments loads the segments with the given IDs from the path DB.

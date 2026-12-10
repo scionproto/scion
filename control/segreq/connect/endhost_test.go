@@ -16,9 +16,11 @@ package connect_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -26,6 +28,8 @@ import (
 	segreqconnect "github.com/scionproto/scion/control/segreq/connect"
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/proto/endhost"
+	"github.com/scionproto/scion/private/trust"
+	"github.com/scionproto/scion/private/trust/mock_trust"
 )
 
 func TestListSegmentsValidation(t *testing.T) {
@@ -69,5 +73,31 @@ func TestListSegmentsValidation(t *testing.T) {
 		assert.Empty(t, rep.Msg.UpSegments)
 		assert.Empty(t, rep.Msg.CoreSegments)
 		assert.Empty(t, rep.Msg.DownSegments)
+	})
+}
+
+// TestListSegmentsBackendErrors checks the response if the core attribute of
+// a destination in another ISD cannot be looked up.
+func TestListSegmentsBackendErrors(t *testing.T) {
+	local := addr.MustParseIA("1-ff00:0:110")
+	dst := addr.MustParseIA("2-ff00:0:220")
+	req := connect.NewRequest(&endhost.ListSegmentsRequest{
+		SrcIsdAs: uint64(local),
+		DstIsdAs: uint64(dst),
+	})
+	server := func(t *testing.T, inspectErr error) segreqconnect.EndhostServer {
+		inspector := mock_trust.NewMockInspector(gomock.NewController(t))
+		inspector.EXPECT().HasAttributes(gomock.Any(), dst, trust.Core).
+			Return(false, inspectErr).AnyTimes()
+		return segreqconnect.EndhostServer{
+			LocalIA:   local,
+			Inspector: inspector,
+			PathStore: segreq.NewStore(),
+		}
+	}
+
+	t.Run("backend error", func(t *testing.T) {
+		_, err := server(t, errors.New("db failed")).ListSegments(context.Background(), req)
+		assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
 	})
 }

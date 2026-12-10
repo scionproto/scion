@@ -26,6 +26,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -97,6 +98,7 @@ import (
 	"github.com/scionproto/scion/private/discovery"
 	discoveryconnect "github.com/scionproto/scion/private/discovery/connect"
 	"github.com/scionproto/scion/private/drkey/drkeyutil"
+	"github.com/scionproto/scion/private/env"
 	"github.com/scionproto/scion/private/keyconf"
 	cppkiapi "github.com/scionproto/scion/private/mgmtapi/cppki/api"
 	"github.com/scionproto/scion/private/mgmtapi/jwtauth"
@@ -841,7 +843,7 @@ func realMain(ctx context.Context) error {
 			globalCfg.General.ConfigDir,
 		).GetCertificate,
 	}
-	endhostApiHandler := libconnect.AttachPeer(connectEndhost)
+	endhostApiHandler := withEndhostVersionHeaders(libconnect.AttachPeer(connectEndhost))
 	endhostServer := http.Server{
 		Handler:   endhostApiHandler,
 		TLSConfig: endhostTLSConfig,
@@ -854,6 +856,10 @@ func realMain(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
+			// The endhost API requires TLS.
+			if u.Scheme != "https" {
+				return serrors.New("endhost API URL must use https", "url", endhost_api.Url)
+			}
 			addr, err := net.ResolveTCPAddr("tcp", u.Host)
 			if err != nil {
 				return err
@@ -862,19 +868,7 @@ func realMain(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			switch u.Scheme {
-			case "https":
-				if err = endhostServer.ServeTLS(tcpListener, "", ""); err != nil {
-					return err
-				}
-			case "http":
-				if err = endhostServer.Serve(tcpListener); err != nil {
-					return err
-				}
-			default:
-				return serrors.New("unknown scheme", "scheme", u.Scheme)
-			}
-			return nil
+			return endhostServer.ServeTLS(tcpListener, "", "")
 		})
 		cleanup.Add(func() error {
 			cancelCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -1388,4 +1382,20 @@ func loadMasterSecret(dir string) (keyconf.Master, error) {
 		return keyconf.Master{}, serrors.Wrap("error getting master secret", err)
 	}
 	return masterKey, nil
+}
+
+// withEndhostVersionHeaders sets the version headers of the endhost API on all
+// responses. The server version is taken from the start of the build version,
+// e.g., 0.15.2 from 0.15.2-13-g604b1e698, or 0.0.0 if there is none.
+func withEndhostVersionHeaders(next http.Handler) http.Handler {
+	serverVersion := "scionproto-0.0.0"
+	m := regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)`).FindStringSubmatch(env.StartupVersion)
+	if m != nil {
+		serverVersion = "scionproto-" + m[1]
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Endhost-API-Version", "1.0")
+		w.Header().Set("Endhost-API-Server-Version", serverVersion)
+		next.ServeHTTP(w, r)
+	})
 }
