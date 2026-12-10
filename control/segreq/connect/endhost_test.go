@@ -42,8 +42,10 @@ func TestListSegmentsValidation(t *testing.T) {
 		src, dst addr.IA
 		code     connect.Code
 	}{
-		"foreign src":  {src: addr.MustParseIA("1-ff00:0:111"), dst: local, code: connect.CodeInvalidArgument},
-		"wildcard src": {src: addr.MustParseIA("1-0"), dst: local, code: connect.CodeInvalidArgument},
+		"foreign src": {src: addr.MustParseIA("1-ff00:0:111"), dst: local,
+			code: connect.CodeInvalidArgument},
+		"wildcard src": {src: addr.MustParseIA("1-0"), dst: local,
+			code: connect.CodeInvalidArgument},
 		"wildcard dst AS": {
 			src: local, dst: addr.MustParseIA("1-0"), code: connect.CodeInvalidArgument,
 		},
