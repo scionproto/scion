@@ -60,8 +60,6 @@ func (c PassThroughCredentials) ServerHandshake(
 func (c PassThroughCredentials) Info() credentials.ProtocolInfo {
 	return credentials.ProtocolInfo{
 		SecurityProtocol: "tls", // copied from grpc/credentials.tlsCreds.Info.
-		SecurityVersion:  "1.2", // ditto
-		ServerName:       "",    // XXX(matzf) do we need to set this???
 	}
 }
 

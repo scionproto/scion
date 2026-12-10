@@ -36,25 +36,25 @@ func getRoutingChains(t *testing.T) ([]*control.RoutingChain, control.Route, con
 	prefixIPv4 := xtest.MustParseCIDR(t, "192.168.100.0/24")
 	prefixIPv6 := xtest.MustParseCIDR(t, "2001:db8:2::/48")
 	return []*control.RoutingChain{
-			{
-				Prefixes: []*net.IPNet{
-					prefixIPv4,
-					prefixIPv6,
-				},
-				TrafficMatchers: []control.TrafficMatcher{
-					{ID: 1, Matcher: pktcls.CondFalse},
-					{ID: 2, Matcher: pktcls.CondFalse},
-				},
+		{
+			Prefixes: []*net.IPNet{
+				prefixIPv4,
+				prefixIPv6,
 			},
-		}, control.Route{
-			Prefix:  prefixIPv4,
-			Source:  routeSourceIPv4,
-			NextHop: net.IP{},
-		}, control.Route{
-			Prefix:  prefixIPv6,
-			Source:  routeSourceIPv6,
-			NextHop: net.IP{},
-		}
+			TrafficMatchers: []control.TrafficMatcher{
+				{ID: 1, Matcher: pktcls.CondFalse},
+				{ID: 2, Matcher: pktcls.CondFalse},
+			},
+		},
+	}, control.Route{
+		Prefix:  prefixIPv4,
+		Source:  routeSourceIPv4,
+		NextHop: net.IP{},
+	}, control.Route{
+		Prefix:  prefixIPv6,
+		Source:  routeSourceIPv6,
+		NextHop: net.IP{},
+	}
 }
 
 func TestNewPublishingRoutingTableLate(t *testing.T) {
