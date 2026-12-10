@@ -224,6 +224,22 @@ considers the following options.
          Can be overridden for specific inter-AS BFD sessions with
          :option:`bfd.required_min_rx_interval <topology-json required_min_rx_interval>`.
 
+   .. object:: preferred_underlays
+
+      .. option:: udpip = <string>, default = "inet"
+
+         Selects an implementation for the "udpip" underlay protocol. If the preferred
+         implementation is not part of the build then "inet" is selected.
+         As of this writing, "inet" is the only implementation for the "udpip" underlay protocol.
+         It is based on AF_INET sockets and portable to many Unix-like platforms.
+
+      .. option:: <underlay_protocol> = <string>
+
+         Sets the given string as the preferred implementation for the given underlay protocol.
+         The ``preferred_underlays`` section is handled as a map, so any key may be used (to
+         designate future underlay protocols). Entries for nonexistent underlay protocols are
+         silently ignored.
+
 .. _router-conf-topo:
 
 topology.json

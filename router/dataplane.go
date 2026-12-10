@@ -89,16 +89,37 @@ type BatchConn interface {
 }
 
 // underlayProviders is a map of our underlay providers. Each entry associates a name with a
-// NewProviderFn. A new instance of that provider is created by every invocation so multiple
-// dataplane instances can co-exist (as is routinely done by tests).
-var underlayProviders map[string]NewProviderFn
+// provider. A new instance of that provider's underlay is created by every invocation of New, so
+// multiple dataplane instances can co-exist (as is routinely done by tests).
+var underlayProviders map[string]UnderlayProvider
 
-// AddUnderlay registers the named factory function.
-func AddUnderlay(name string, newProvider func(int, int, int) UnderlayProvider) {
+// AddUnderlayProvider registers an underlay implementation.
+// If a provider by the same name is already registered, the new one replaces it.
+//
+// Implementations register as "protocol:implementation".
+// The default implementation of a protocol also registers as just "protocol".
+// The router uses other implementations only if the configuration prefers them.
+func AddUnderlayProvider(name string, provider UnderlayProvider) {
 	if underlayProviders == nil {
-		underlayProviders = make(map[string]NewProviderFn)
+		underlayProviders = make(map[string]UnderlayProvider)
 	}
-	underlayProviders[name] = newProvider
+	underlayProviders[name] = provider
+}
+
+// underlayProvider returns the implementation that preference names for the protocol if
+// it's registered, and the protocol's default implementation otherwise.
+func underlayProvider(
+	protocol string, preference map[string]string,
+) (UnderlayProvider, bool) {
+	if impl, ok := preference[protocol]; ok {
+		wanted := protocol + ":" + impl
+		if u, found := underlayProviders[wanted]; found {
+			return u, true
+		}
+		log.Info("Preferred underlay not available, using default", "wanted", wanted)
+	}
+	u, found := underlayProviders[protocol]
+	return u, found
 }
 
 type disposition int
@@ -221,7 +242,7 @@ func makePacketPool(poolSize, headroom int) PacketPool {
 // from multiple sockets, performs routing, and sends them to their destinations
 // (after updating the path, if that is needed).
 type dataPlane struct {
-	underlays           map[string]UnderlayProvider
+	underlays           map[string]Underlay
 	interfaces          [math.MaxUint16 + 1]Link
 	numInterfaces       int
 	linkTypes           [math.MaxUint16 + 1]topology.LinkType
@@ -317,16 +338,15 @@ func newDataPlane(runConfig RunConfig, authSCMP bool) *dataPlane {
 // copy.
 func makeDataPlane(runConfig RunConfig, authSCMP bool) dataPlane {
 	// So many tests need the udpip underlay provider instantiated early that we do it here rather
-	// than in AddInternalInterface. Currently there can be no dataplane without the udpip provider,
+	// than in AddInternalInterface. Currently there can be no dataplane without a udpip provider,
 	// therefore not having a registered factory for it is a panicable offsense. We have no plan B.
-
+	udpip, exists := underlayProvider("udpip", runConfig.PreferredUnderlays)
+	if !exists {
+		panic("No udpip underlay implementation available")
+	}
 	return dataPlane{
-		underlays: map[string]UnderlayProvider{
-			"udpip": underlayProviders["udpip"](
-				runConfig.BatchSize,
-				runConfig.SendBufferSize,
-				runConfig.ReceiveBufferSize,
-			),
+		underlays: map[string]Underlay{
+			"udpip": udpip.New(runConfig),
 		},
 		Metrics:                        metrics,
 		ExperimentalSCMPAuthentication: authSCMP,
@@ -425,7 +445,7 @@ func (d *dataPlane) SetPortRange(start, end uint16) {
 // called on a not yet running dataplane. Note that localHost is a SCION host address. It currently
 // mirrors localAddr, which is the address on the local underlay network, but that could change
 // in the future. This is not the router's decision.
-func (d *dataPlane) AddInternalInterface(localHost addr.Host, provider, localAddr string) error {
+func (d *dataPlane) AddInternalInterface(localHost addr.Host, protocol, localAddr string) error {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 	if d.isRunning() {
@@ -437,9 +457,9 @@ func (d *dataPlane) AddInternalInterface(localHost addr.Host, provider, localAdd
 
 	// The internal network underlay is instantiated at construction to simplify some tests. Things
 	// would become a lot more complicated if we ever supported multiple internal underlays.
-	internalUnderlay := d.underlays[provider]
+	internalUnderlay := d.underlays[protocol]
 	if internalUnderlay == nil {
-		return serrors.JoinNoStack(errNoSuchUnderlay, nil, "provider", provider)
+		return serrors.JoinNoStack(errNoSuchUnderlay, nil, "protocol", protocol)
 	}
 	internalUnderlay.SetDispatchPorts(
 		d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
@@ -478,18 +498,15 @@ func (d *dataPlane) AddExternalInterface(
 		return errEmptyValue
 	}
 
-	underlay, instantiated := d.underlays[link.Provider]
+	underlay, instantiated := d.underlays[link.Protocol]
 	if !instantiated {
-		underlayProvider, exists := underlayProviders[link.Provider]
+		provider, exists := underlayProvider(link.Protocol, d.RunConfig.PreferredUnderlays)
 		if !exists {
-			panic(fmt.Sprintf("no provider for underlay: %q", link.Provider))
+			panic(fmt.Sprintf("no provider for underlay protocol: %q", link.Protocol))
 		}
-		underlay = underlayProvider(
-			d.RunConfig.BatchSize,
-			d.RunConfig.SendBufferSize,
-			d.RunConfig.ReceiveBufferSize,
-		)
-		d.underlays[link.Provider] = underlay
+		underlay = provider.New(d.RunConfig)
+		underlay.SetDispatchPorts(d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
+		d.underlays[link.Protocol] = underlay
 	}
 	d.linkTypes[ifID] = link.LinkTo
 
@@ -499,6 +516,7 @@ func (d *dataPlane) AddExternalInterface(
 		bfd,
 		link.Local.Addr,
 		link.Remote.Addr,
+		link.Options,
 		ifID,
 		iMetrics)
 	if err != nil {
@@ -624,18 +642,15 @@ func (d *dataPlane) AddNextHop(
 	if link.Remote.Addr == "" {
 		return errEmptyValue
 	}
-	underlay, instantiated := d.underlays[link.Provider]
+	underlay, instantiated := d.underlays[link.Protocol]
 	if !instantiated {
-		underlayProvider, exists := underlayProviders[link.Provider]
+		provider, exists := underlayProvider(link.Protocol, d.RunConfig.PreferredUnderlays)
 		if !exists {
-			panic(fmt.Sprintf("no provider for underlay: %q", link.Provider))
+			panic(fmt.Sprintf("no provider for underlay protocol: %q", link.Protocol))
 		}
-		underlay = underlayProvider(
-			d.RunConfig.BatchSize,
-			d.RunConfig.SendBufferSize,
-			d.RunConfig.ReceiveBufferSize,
-		)
-		d.underlays[link.Provider] = underlay
+		underlay = provider.New(d.RunConfig)
+		underlay.SetDispatchPorts(d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
+		d.underlays[link.Protocol] = underlay
 	}
 	d.linkTypes[ifID] = link.LinkTo
 
@@ -645,7 +660,7 @@ func (d *dataPlane) AddNextHop(
 	iMetrics := newInterfaceMetrics(
 		d.Metrics, ifID, d.localIA, link.Remote.Addr, d.neighborIAs[ifID])
 	lk, err := underlay.NewSiblingLink(
-		d.RunConfig.BatchSize, bfd, link.Local.Addr, link.Remote.Addr, iMetrics)
+		d.RunConfig.BatchSize, bfd, link.Local.Addr, link.Remote.Addr, link.Options, iMetrics)
 	if err != nil {
 		return err
 	}
@@ -687,6 +702,7 @@ type RunConfig struct {
 	BatchSize             int
 	ReceiveBufferSize     int
 	SendBufferSize        int
+	PreferredUnderlays    map[string]string
 }
 
 func (d *dataPlane) Run(ctx context.Context) error {
