@@ -1,0 +1,36 @@
+{
+  "isd_as": "1-ff00:0:311",
+  "mtu": 1472,
+  "dispatched_ports": "1024-65535",
+  "attributes": [],
+  "border_routers": {
+    "br1-ff00:0:311-1": {
+      "internal_addr": "10.1.0.1:30042",
+      "interfaces": {
+        "1": {
+          "underlay": {
+            "local": "192.0.2.1:44997",
+            "remote": "192.0.2.2:44998"
+          },
+          "isd_as": "1-ff00:0:312",
+          "link_to": "PARENT",
+          "mtu": 1472
+        }
+      }
+    },
+    "br1-ff00:0:311-2": {
+      "internal_addr": "10.1.0.2:30042",
+      "interfaces": {
+        "2": {
+          "underlay": {
+            "local": "192.0.2.3:44997",
+            "remote": "192.0.2.4:44998"
+          },
+          "isd_as": "1-ff00:0:313",
+          "link_to": "CHILD",
+          "mtu": 1472
+        }
+      }
+    }
+  }
+}

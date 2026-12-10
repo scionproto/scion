@@ -1,0 +1,33 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools:go.bzl", "go_test")
+
+go_library(
+    name = "go_default_library",
+    srcs = ["endhost.go"],
+    importpath = "github.com/scionproto/scion/control/underlay/connect",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//pkg/addr:go_default_library",
+        "//pkg/log:go_default_library",
+        "//pkg/metrics:go_default_library",
+        "//pkg/private/serrors:go_default_library",
+        "//pkg/proto/endhost:go_default_library",
+        "//private/topology:go_default_library",
+        "@com_connectrpc_connect//:go_default_library",
+    ],
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = ["endhost_test.go"],
+    data = glob(["testdata/**"]),
+    deps = [
+        ":go_default_library",
+        "//pkg/addr:go_default_library",
+        "//pkg/proto/endhost:go_default_library",
+        "//private/topology:go_default_library",
+        "@com_connectrpc_connect//:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
+        "@com_github_stretchr_testify//require:go_default_library",
+    ],
+)

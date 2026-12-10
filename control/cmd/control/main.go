@@ -20,10 +20,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	_ "net/http/pprof"
 	"net/netip"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +64,7 @@ import (
 	cstrustconnect "github.com/scionproto/scion/control/trust/connect"
 	cstrustgrpc "github.com/scionproto/scion/control/trust/grpc"
 	cstrustmetrics "github.com/scionproto/scion/control/trust/metrics"
+	underlayconnect "github.com/scionproto/scion/control/underlay/connect"
 	"github.com/scionproto/scion/pkg/addr"
 	libconnect "github.com/scionproto/scion/pkg/connect"
 	"github.com/scionproto/scion/pkg/connect/happy"
@@ -74,6 +78,7 @@ import (
 	cpconnect "github.com/scionproto/scion/pkg/proto/control_plane/v1/control_planeconnect"
 	dpb "github.com/scionproto/scion/pkg/proto/discovery"
 	dconnect "github.com/scionproto/scion/pkg/proto/discovery/v1/discoveryconnect"
+	"github.com/scionproto/scion/pkg/proto/endhost/v1/endhostconnect"
 	"github.com/scionproto/scion/pkg/scrypto"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
 	discoveryext "github.com/scionproto/scion/pkg/segment/extensions/discovery"
@@ -93,6 +98,7 @@ import (
 	"github.com/scionproto/scion/private/discovery"
 	discoveryconnect "github.com/scionproto/scion/private/discovery/connect"
 	"github.com/scionproto/scion/private/drkey/drkeyutil"
+	"github.com/scionproto/scion/private/env"
 	"github.com/scionproto/scion/private/keyconf"
 	cppkiapi "github.com/scionproto/scion/private/mgmtapi/cppki/api"
 	"github.com/scionproto/scion/private/mgmtapi/jwtauth"
@@ -369,6 +375,7 @@ func realMain(ctx context.Context) error {
 	)
 	connectInter := http.NewServeMux()
 	connectIntra := http.NewServeMux()
+	connectEndhost := http.NewServeMux()
 
 	// Register trust material related handlers.
 	trustServer := &cstrustgrpc.MaterialServer{
@@ -428,10 +435,35 @@ func realMain(ctx context.Context) error {
 		Requests:     libmetrics.NewPromCounter(metrics.SegmentLookupRequestsTotal),
 		SegmentsSent: libmetrics.NewPromCounter(metrics.SegmentLookupSegmentsSentTotal),
 	}
+	segmentEndhostServer := &segreqconnect.EndhostServer{
+		Lookuper: segreq.ForwardingLookup{
+			LocalIA:     topo.IA(),
+			CoreChecker: segreq.CoreChecker{Inspector: inspector},
+			Fetcher:     segreq.NewFetcher(fetcherCfg),
+			Expander: segreq.WildcardExpander{
+				LocalIA:   topo.IA(),
+				Core:      topo.Core(),
+				Inspector: inspector,
+				PathDB:    pathDB,
+			},
+		},
+		LocalIA:      topo.IA(),
+		IsCore:       topo.Core(),
+		Inspector:    inspector,
+		PathDB:       pathDB,
+		PathStore:    segreq.NewStore(),
+		Requests:     libmetrics.NewPromCounter(metrics.ListSegmentsRequestsTotal),
+		SegmentsSent: libmetrics.NewPromCounter(metrics.ListSegmentsSentSegments),
+	}
 
 	// Always register a forwarding lookup for AS internal requests.
 	connectIntra.Handle(cpconnect.NewSegmentLookupServiceHandler(segreqconnect.LookupServer{
 		LookupServer: forwardingLookupServer,
+	}))
+	connectEndhost.Handle(endhostconnect.NewSegmentsServiceHandler(segmentEndhostServer))
+	connectEndhost.Handle(endhostconnect.NewUnderlayServiceHandler(underlayconnect.UnderlayServer{
+		Topology: topo,
+		Requests: libmetrics.NewPromCounter(metrics.UnderlaysRequestsTotal),
 	}))
 	if topo.Core() {
 		cppb.RegisterSegmentLookupServiceServer(quicServer, authLookupServer)
@@ -801,6 +833,51 @@ func realMain(ctx context.Context) error {
 			return nil
 		})
 		cleanup.Add(func() error { quicServer.GracefulStop(); return nil })
+	}
+
+	endhostTLSConfig := &tls.Config{
+		GetCertificate: cs.NewTLSCertificateLoader(
+			topo.IA(),
+			x509.ExtKeyUsageServerAuth,
+			trustDB,
+			globalCfg.General.ConfigDir,
+		).GetCertificate,
+	}
+	endhostApiHandler := withEndhostVersionHeaders(libconnect.AttachPeer(connectEndhost))
+	endhostServer := http.Server{
+		Handler:   endhostApiHandler,
+		TLSConfig: endhostTLSConfig,
+	}
+	endhost_api, found := topo.EndhostAPI()[globalCfg.General.ID]
+	if found {
+		g.Go(func() error {
+			defer log.HandlePanic()
+			u, err := url.Parse(endhost_api.Url)
+			if err != nil {
+				return err
+			}
+			// The endhost API requires TLS.
+			if u.Scheme != "https" {
+				return serrors.New("endhost API URL must use https", "url", endhost_api.Url)
+			}
+			addr, err := net.ResolveTCPAddr("tcp", u.Host)
+			if err != nil {
+				return err
+			}
+			tcpListener, err := net.ListenTCP("tcp", addr)
+			if err != nil {
+				return err
+			}
+			return endhostServer.ServeTLS(tcpListener, "", "")
+		})
+		cleanup.Add(func() error {
+			cancelCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			defer cancel()
+			if err := endhostServer.Shutdown(cancelCtx); err != nil && cancelCtx.Err() == nil {
+				return err
+			}
+			return nil
+		})
 	}
 
 	intraProtocols := new(http.Protocols)
@@ -1305,4 +1382,20 @@ func loadMasterSecret(dir string) (keyconf.Master, error) {
 		return keyconf.Master{}, serrors.Wrap("error getting master secret", err)
 	}
 	return masterKey, nil
+}
+
+// withEndhostVersionHeaders sets the version headers of the endhost API on all
+// responses. The server version is taken from the start of the build version,
+// e.g., 0.15.2 from 0.15.2-13-g604b1e698, or 0.0.0 if there is none.
+func withEndhostVersionHeaders(next http.Handler) http.Handler {
+	serverVersion := "scionproto-0.0.0"
+	m := regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)`).FindStringSubmatch(env.StartupVersion)
+	if m != nil {
+		serverVersion = "scionproto-" + m[1]
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Endhost-API-Version", "1.0")
+		w.Header().Set("Endhost-API-Server-Version", serverVersion)
+		next.ServeHTTP(w, r)
+	})
 }
