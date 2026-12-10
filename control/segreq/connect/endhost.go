@@ -17,6 +17,7 @@ package connect
 import (
 	"context"
 	"errors"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/opentracing/opentracing-go"
@@ -27,10 +28,12 @@ import (
 	"github.com/scionproto/scion/pkg/log"
 	"github.com/scionproto/scion/pkg/metrics"
 	"github.com/scionproto/scion/pkg/private/prom"
+	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/proto/endhost"
 	seg "github.com/scionproto/scion/pkg/segment"
 	"github.com/scionproto/scion/private/pagination"
 	"github.com/scionproto/scion/private/pathdb"
+	"github.com/scionproto/scion/private/pathdb/query"
 	"github.com/scionproto/scion/private/segment/segfetcher"
 	"github.com/scionproto/scion/private/tracing"
 	"github.com/scionproto/scion/private/trust"
@@ -74,27 +77,30 @@ func (s EndhostServer) listSegments(ctx context.Context,
 	setQueryTags(span, src, dst)
 	logger.Debug("Received ListSegments request", "src", src, "dst", dst,
 		"page_size", req.PageSize, "page_token", req.PageToken)
+	if err := s.validateRequest(src, dst); err != nil {
+		logger.Debug("Invalid ListSegments request", "err", err)
+		s.updateMetric(span, prom.ErrInvalidReq, err)
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if src == dst {
 		// intra AS path, no segments are returned
 		s.updateMetric(span, prom.Success, nil)
 		return &endhost.ListSegmentsResponse{}, nil
 	}
 
-	fetch := func(ctx context.Context) (segreq.SortedPaths, error) {
-		paths, err := s.getPaths(ctx, src, dst)
-		if err != nil {
-			logger.Debug("Failed to lookup path segments", "err", err)
-		}
-		return paths, err
-	}
-	res, err := segreq.PageSegments(ctx, req, fetch)
+	res, err := segreq.PageSegments(ctx, req, pathSource{server: s, dst: dst})
 	switch {
 	case errors.Is(err, pagination.ErrInvalidPageSize),
 		errors.Is(err, pagination.ErrInvalidPageToken):
 		logger.Debug("Invalid ListSegments request", "err", err)
 		s.updateMetric(span, prom.ErrInvalidReq, err)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, segreq.ErrSegmentsUnavailable):
+		logger.Debug("Path segments of page not available", "err", err)
+		s.updateMetric(span, prom.ErrNotFound, err)
+		return nil, connect.NewError(connect.CodeUnavailable, err)
 	case err != nil:
+		logger.Debug("Failed to get path segments", "err", err)
 		s.updateMetric(span, segfetcher.ErrToMetricsLabel(err), err)
 		return nil, err
 	}
@@ -105,6 +111,18 @@ func (s EndhostServer) listSegments(ctx context.Context,
 	s.updateMetric(span, prom.Success, nil)
 	s.incSegmentsSent(sent)
 	return res, nil
+}
+
+// validateRequest checks that src is the local AS and dst is not a wildcard.
+func (s EndhostServer) validateRequest(src, dst addr.IA) error {
+	if src != s.LocalIA {
+		return serrors.New("source AS is not served by this server",
+			"src", src, "local", s.LocalIA)
+	}
+	if dst.IsWildcard() {
+		return serrors.New("wildcard destination is not allowed", "dst", dst)
+	}
+	return nil
 }
 
 func (s EndhostServer) updateMetric(span opentracing.Span, result string, err error) {
@@ -122,121 +140,51 @@ func (s EndhostServer) incSegmentsSent(segments int) {
 	}
 }
 
-// getPaths asks the PathStore whether paths from src IA to dst IA are cached, if yes
-// it returns those, otherwise it performs the expensive operation of looking up
-// all path segments relevant for connection between the src IA and dst IA
-// (they might be cached in the path DB) and check whether they can be stitched together.
-// In that case, the newely combined paths will be cached in the store.
-func (s EndhostServer) getPaths(ctx context.Context, src, dst addr.IA) (
-	segreq.SortedPaths, error) {
-	if paths, found := s.PathStore.Get(src, dst); found {
-		return paths, nil
-	}
-	splitter := segreq.NewSplitter(s.LocalIA, s.IsCore, s.Inspector, s.PathDB)
-	reqs, err := splitter.Split(ctx, dst)
-	if err != nil {
-		return segreq.SortedPaths{}, err
-	}
+// pathSource provides the paths from the local AS to dst.
+type pathSource struct {
+	server EndhostServer
+	dst    addr.IA
+}
 
-	upSegments := make(seg.Segments, 0, 1)
-	coreSegments := make(seg.Segments, 0, 1)
-	downSegments := make(seg.Segments, 0, 1)
-	for i := 0; i < len(reqs); i++ {
-		segs, err := s.Lookuper.LookupSegments(ctx, reqs[i].Src, reqs[i].Dst)
+// Paths returns the paths from the PathStore. If they are not cached, it looks
+// up the segments to dst and combines them into paths.
+func (p pathSource) Paths(ctx context.Context) (segreq.SortedPaths, error) {
+	s, dst := p.server, p.dst
+	return s.PathStore.GetOrCompute(ctx, dst, func(ctx context.Context) (
+		[]segreq.CombinedPath, error) {
+
+		splitter := segreq.NewSplitter(s.LocalIA, s.IsCore, s.Inspector, s.PathDB)
+		reqs, err := splitter.Split(ctx, dst)
 		if err != nil {
-			return segreq.SortedPaths{}, err
+			return nil, err
 		}
-		for _, meta := range segs {
-			switch meta.Type {
-			case seg.TypeCore:
-				coreSegments = append(coreSegments, meta.Segment)
-			case seg.TypeDown:
-				downSegments = append(downSegments, meta.Segment)
-			case seg.TypeUp:
-				upSegments = append(upSegments, meta.Segment)
+		var ups, cores, downs []*seg.PathSegment
+		for _, req := range reqs {
+			segs, err := s.Lookuper.LookupSegments(ctx, req.Src, req.Dst)
+			if err != nil {
+				return nil, err
+			}
+			for _, meta := range segs {
+				switch meta.Type {
+				case seg.TypeUp:
+					ups = append(ups, meta.Segment)
+				case seg.TypeCore:
+					cores = append(cores, meta.Segment)
+				case seg.TypeDown:
+					downs = append(downs, meta.Segment)
+				}
 			}
 		}
-	}
-	allPaths := make([]segreq.CombinedPath, 0, 1)
-	// check for single segment paths:
-	isSingleSegment := false
-	if len(upSegments) == 0 && len(coreSegments) == 0 {
-		isSingleSegment = true
-		for _, downSegment := range downSegments {
-			allPaths = append(allPaths, segreq.CombinedPath{DownSegment: downSegment})
-		}
-	} else if len(upSegments) == 0 && len(downSegments) == 0 {
-		isSingleSegment = true
-		for _, coreSegment := range coreSegments {
-			allPaths = append(allPaths, segreq.CombinedPath{CoreSegment: coreSegment})
-		}
-	} else if len(coreSegments) == 0 && len(downSegments) == 0 {
-		isSingleSegment = true
-		for _, upSegment := range upSegments {
-			allPaths = append(allPaths, segreq.CombinedPath{UpSegment: upSegment})
-		}
-	}
-	// when checking whether two path segments can be stiched together, we have these rules:
-	// up + core: the first AS of the up segment must match the first or the last AS of the
-	// core segment
-	// up + down: the first AS of the up segment must match the first AS of the down segment
-	// core + down: either the first AS or last AS of the core segment must match the first
-	// AS of the down segment
-	if !isSingleSegment {
-		if len(upSegments) != 0 {
-			// we have up + core + down, up + core, or up + down paths
-			for _, upSegment := range upSegments {
-				for _, coreSegment := range coreSegments {
-					if upSegment.FirstIA() == coreSegment.FirstIA() ||
-						upSegment.FirstIA() == coreSegment.LastIA() {
+		validUntil := time.Now().Add(segreq.MinSegmentLifetime)
+		return segreq.CombineSegments(s.LocalIA, dst, validUntil, ups, cores, downs), nil
+	})
+}
 
-						if len(downSegments) != 0 {
-							// we have up segment, core segment and down segment
-							for _, downSegment := range downSegments {
-								if coreSegment.FirstIA() == downSegment.FirstIA() ||
-									coreSegment.LastIA() == downSegment.FirstIA() {
-									allPaths = append(allPaths, segreq.CombinedPath{
-										UpSegment:   upSegment,
-										CoreSegment: coreSegment,
-										DownSegment: downSegment,
-									})
-								}
-							}
-						} else {
-							// we have up segment and core segment, but no down segment
-							allPaths = append(allPaths, segreq.CombinedPath{
-								UpSegment:   upSegment,
-								CoreSegment: coreSegment,
-							})
-						}
-					}
-				}
-				for _, downSegment := range downSegments {
-					if upSegment.FirstIA() == downSegment.FirstIA() {
-						// we have up segment and down segment, without a core segment
-						allPaths = append(allPaths, segreq.CombinedPath{
-							UpSegment:   upSegment,
-							DownSegment: downSegment,
-						})
-					}
-				}
-			}
-		} else {
-			// we have only core + down paths
-			for _, coreSegment := range coreSegments {
-				for _, downSegment := range downSegments {
-					if coreSegment.FirstIA() == downSegment.FirstIA() ||
-						coreSegment.LastIA() == downSegment.FirstIA() {
-						allPaths = append(allPaths, segreq.CombinedPath{
-							CoreSegment: coreSegment,
-							DownSegment: downSegment,
-						})
-					}
-				}
-			}
-		}
+// Segments loads the segments with the given IDs from the path DB.
+func (p pathSource) Segments(ctx context.Context, ids [][]byte) ([]*seg.PathSegment, error) {
+	res, err := p.server.PathDB.Get(ctx, &query.Params{SegIDs: ids})
+	if err != nil {
+		return nil, err
 	}
-	sorted := segreq.SortPaths(allPaths)
-	s.PathStore.Set(src, dst, sorted)
-	return sorted, nil
+	return res.Segs(), nil
 }

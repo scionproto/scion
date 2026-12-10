@@ -65,10 +65,52 @@ func (f *segFactory) paths(n int, shape string) []segreq.CombinedPath {
 	return paths
 }
 
-func fetcher(paths []segreq.CombinedPath) segreq.PathFetcher {
+// source is a segreq.PathSource for tests.
+type source struct {
+	paths    func(ctx context.Context) (segreq.SortedPaths, error)
+	segments func(ctx context.Context, ids [][]byte) ([]*seg.PathSegment, error)
+}
+
+func (s source) Paths(ctx context.Context) (segreq.SortedPaths, error) {
+	return s.paths(ctx)
+}
+
+func (s source) Segments(ctx context.Context, ids [][]byte) ([]*seg.PathSegment, error) {
+	return s.segments(ctx, ids)
+}
+
+// segmentDB returns a loader for the segments of the paths.
+func segmentDB(
+	paths []segreq.CombinedPath,
+) func(ctx context.Context, ids [][]byte) ([]*seg.PathSegment, error) {
+
+	byID := make(map[string]*seg.PathSegment)
+	for _, p := range paths {
+		for _, s := range []*seg.PathSegment{p.UpSegment, p.CoreSegment, p.DownSegment} {
+			if s != nil {
+				byID[string(s.ID())] = s
+			}
+		}
+	}
+	return func(_ context.Context, ids [][]byte) ([]*seg.PathSegment, error) {
+		var segs []*seg.PathSegment
+		for _, id := range ids {
+			if s, ok := byID[string(id)]; ok {
+				segs = append(segs, s)
+			}
+		}
+		return segs, nil
+	}
+}
+
+// fetcher returns a source for the paths that has all their segments.
+func fetcher(paths []segreq.CombinedPath) source {
 	sorted := segreq.SortPaths(paths)
-	return func(context.Context) (segreq.SortedPaths, error) {
-		return sorted, nil
+	return source{
+		paths: func(context.Context) (segreq.SortedPaths, error) {
+			return sorted, nil
+		},
+		segments: segmentDB(paths),
 	}
 }
 
@@ -103,7 +145,7 @@ func paginate(
 	t *testing.T,
 	req *endhost.ListSegmentsRequest,
 	paths []segreq.CombinedPath,
-	fetch segreq.PathFetcher,
+	fetch segreq.PathSource,
 ) []counts {
 
 	t.Helper()
@@ -360,16 +402,18 @@ func TestPageSegmentsOrderIndependent(t *testing.T) {
 	f := &segFactory{}
 	paths := append(f.paths(5, "ucd"), f.paths(5, "uc")...)
 	paths = append(paths, f.paths(5, "u")...)
-	want := segreq.SortPaths(paths).Paths()
+	want := segreq.SortPaths(paths)
 
 	shuffled := append([]segreq.CombinedPath(nil), paths...)
 	rand.New(rand.NewPCG(3, 4)).Shuffle(len(shuffled), func(i, j int) {
 		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
 	})
-	got := segreq.SortPaths(shuffled).Paths()
+	got := segreq.SortPaths(shuffled)
 	assert.Equal(t, want, got)
-	for i := 1; i < len(got); i++ {
-		assert.LessOrEqual(t, got[i-1].Length(), got[i].Length())
+	lengths := segreq.PathLengths(got)
+	require.Len(t, lengths, len(paths))
+	for i := 1; i < len(lengths); i++ {
+		assert.LessOrEqual(t, lengths[i-1], lengths[i])
 	}
 }
 
@@ -418,10 +462,12 @@ func TestPageSegmentsInvalidInput(t *testing.T) {
 		require.NotEmpty(t, rep.NextPageToken)
 		return rep.NextPageToken
 	}
-	mustNotFetch := func(t *testing.T) segreq.PathFetcher {
-		return func(context.Context) (segreq.SortedPaths, error) {
-			t.Fatal("paths must not be fetched for invalid requests")
-			return segreq.SortedPaths{}, nil
+	mustNotFetch := func(t *testing.T) segreq.PathSource {
+		return source{
+			paths: func(context.Context) (segreq.SortedPaths, error) {
+				t.Fatal("paths must not be fetched for invalid requests")
+				return segreq.SortedPaths{}, nil
+			},
 		}
 	}
 
@@ -460,10 +506,56 @@ func TestPageSegmentsInvalidInput(t *testing.T) {
 	})
 	t.Run("fetch error is returned", func(t *testing.T) {
 		fetchErr := fmt.Errorf("lookup failed")
-		_, err := segreq.PageSegments(context.Background(), request(6),
-			func(context.Context) (segreq.SortedPaths, error) {
+		_, err := segreq.PageSegments(context.Background(), request(6), source{
+			paths: func(context.Context) (segreq.SortedPaths, error) {
 				return segreq.SortedPaths{}, fetchErr
-			})
+			},
+		})
 		assert.ErrorIs(t, err, fetchErr)
+	})
+	t.Run("segment load error is returned", func(t *testing.T) {
+		loadErr := fmt.Errorf("db failed")
+		src := fetcher(paths)
+		src.segments = func(context.Context, [][]byte) ([]*seg.PathSegment, error) {
+			return nil, loadErr
+		}
+		_, err := segreq.PageSegments(context.Background(), request(6), src)
+		assert.ErrorIs(t, err, loadErr)
+	})
+}
+
+// TestPageSegmentsMissingSegments checks what happens if segments of the page
+// are no longer available when the page is served.
+func TestPageSegmentsMissingSegments(t *testing.T) {
+	f := &segFactory{}
+	// The shortest path, whose segment is no longer in the DB.
+	gone := f.paths(1, "u")
+	remaining := f.paths(2, "ucd")
+	stale := segreq.SortPaths(append(append([]segreq.CombinedPath{}, gone...), remaining...))
+
+	t.Run("missing segments", func(t *testing.T) {
+		src := source{
+			paths: func(context.Context) (segreq.SortedPaths, error) {
+				return stale, nil
+			},
+			segments: segmentDB(remaining),
+		}
+		_, err := segreq.PageSegments(context.Background(), request(64), src)
+		assert.ErrorIs(t, err, segreq.ErrSegmentsUnavailable)
+	})
+
+	t.Run("segments are loaded once per page", func(t *testing.T) {
+		paths := sharedUpDown(f, 3)
+		load := segmentDB(paths)
+		var loaded [][]byte
+		src := fetcher(paths)
+		src.segments = func(ctx context.Context, ids [][]byte) ([]*seg.PathSegment, error) {
+			loaded = append(loaded, ids...)
+			return load(ctx, ids)
+		}
+		rep, err := segreq.PageSegments(context.Background(), request(64), src)
+		require.NoError(t, err)
+		assert.Len(t, loaded, 5) // shared up and down, three cores
+		assert.Empty(t, rep.NextPageToken)
 	})
 }

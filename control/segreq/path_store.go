@@ -15,129 +15,76 @@
 package segreq
 
 import (
-	"bytes"
-	"encoding/binary"
-	"sort"
+	"context"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	cache "zgo.at/zcache/v2"
 
 	"github.com/scionproto/scion/pkg/addr"
-	seg "github.com/scionproto/scion/pkg/segment"
 )
 
-type Key struct {
-	Src addr.IA
-	Dst addr.IA
-}
+const (
+	// StoreTTL is how long combined paths are cached.
+	StoreTTL = time.Minute
+	// MinSegmentLifetime is the minimum remaining lifetime of the segments in
+	// computed paths. It exceeds StoreTTL, so segments outlive the cache entry.
+	MinSegmentLifetime = StoreTTL + 10*time.Second
+	// MaxStoreEntries is the maximum number of destinations in the Store.
+	// When it is full, new entries are not cached until old ones expire.
+	MaxStoreEntries = 10_000
+	// MaxCombinedPaths is the maximum number of combined paths that are kept
+	// per destination. The shortest paths are kept.
+	MaxCombinedPaths = 100_000
+)
 
+// Store caches the SortedPaths from the local AS to destination ASes. The
+// source is always the local AS, so it is not part of the key.
+//
+// The paths must only contain segments valid for at least MinSegmentLifetime,
+// so that the segments are still in the path DB while the paths are cached.
 type Store struct {
-	c *cache.Cache[Key, SortedPaths]
-}
-
-type CombinedPath struct {
-	UpSegment   *seg.PathSegment
-	CoreSegment *seg.PathSegment
-	DownSegment *seg.PathSegment
-}
-
-func (c *CombinedPath) Length() int {
-	l := 0
-	if c.UpSegment != nil {
-		l += len(c.UpSegment.ASEntries)
-	}
-	if c.CoreSegment != nil {
-		l += len(c.CoreSegment.ASEntries)
-	}
-	if c.DownSegment != nil {
-		l += len(c.DownSegment.ASEntries)
-	}
-	return l
-}
-
-// SortedPaths is a list of combined paths in pagination order, i.e., sorted by
-// length and then by the IDs of their segments, without duplicates. Create it
-// with SortPaths.
-type SortedPaths struct {
-	paths []CombinedPath
-	// keys[i] is the sort key of paths[i]. Keys are unique and ascending.
-	keys [][]byte
-}
-
-// SortPaths sorts the paths by length, breaking ties by the IDs of their
-// segments, and removes paths that consist of segments with the same IDs.
-// The order does not depend on the order of the input, so it stays the same
-// when the paths are recomputed.
-func SortPaths(paths []CombinedPath) SortedPaths {
-	type entry struct {
-		path CombinedPath
-		key  []byte
-	}
-	entries := make([]entry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, entry{path: p, key: pathKey(p)})
-	}
-	sort.Slice(entries, func(a, b int) bool {
-		return bytes.Compare(entries[a].key, entries[b].key) < 0
-	})
-	sorted := SortedPaths{
-		paths: make([]CombinedPath, 0, len(entries)),
-		keys:  make([][]byte, 0, len(entries)),
-	}
-	for i, e := range entries {
-		if i > 0 && bytes.Equal(e.key, entries[i-1].key) {
-			continue
-		}
-		sorted.paths = append(sorted.paths, e.path)
-		sorted.keys = append(sorted.keys, e.key)
-	}
-	return sorted
-}
-
-// Len returns the number of paths.
-func (s SortedPaths) Len() int {
-	return len(s.paths)
-}
-
-// Paths returns the sorted paths. The returned slice must not be modified.
-func (s SortedPaths) Paths() []CombinedPath {
-	return s.paths
-}
-
-// search returns the index of the first path whose key is >= key.
-func (s SortedPaths) search(key []byte) int {
-	return sort.Search(len(s.keys), func(i int) bool {
-		return bytes.Compare(s.keys[i], key) >= 0
-	})
-}
-
-// pathKey returns the sort key of a path:
-// length (4 bytes, big-endian) | up | core | down,
-// where each segment is encoded as 0x00 if absent, or 0x01 | segment ID.
-// Comparing keys bytewise orders paths by length first.
-func pathKey(p CombinedPath) []byte {
-	key := binary.BigEndian.AppendUint32(nil, uint32(p.Length()))
-	for _, s := range []*seg.PathSegment{p.UpSegment, p.CoreSegment, p.DownSegment} {
-		if s == nil {
-			key = append(key, 0)
-			continue
-		}
-		key = append(key, 1)
-		key = append(key, s.ID()...)
-	}
-	return key
+	c     *cache.Cache[addr.IA, SortedPaths]
+	group singleflight.Group
 }
 
 func NewStore() *Store {
 	return &Store{
-		c: cache.New[Key, SortedPaths](time.Minute, time.Minute),
+		c: cache.New[addr.IA, SortedPaths](StoreTTL, StoreTTL),
 	}
 }
 
-func (s *Store) Set(src addr.IA, dst addr.IA, paths SortedPaths) {
-	s.c.Set(Key{Src: src, Dst: dst}, paths)
-}
+// GetOrCompute returns the cached paths to dst. If there are none, it calls
+// compute, sorts the result, keeps at most MaxCombinedPaths of the shortest
+// paths and caches them. Concurrent calls for the same dst share one call of
+// compute. Errors are not cached.
+func (s *Store) GetOrCompute(
+	ctx context.Context,
+	dst addr.IA,
+	compute func(ctx context.Context) ([]CombinedPath, error),
+) (SortedPaths, error) {
 
-func (s *Store) Get(src addr.IA, dst addr.IA) (SortedPaths, bool) {
-	return s.c.Get(Key{Src: src, Dst: dst})
+	if paths, ok := s.c.Get(dst); ok {
+		return paths, nil
+	}
+	// The shared computation uses the context of the first caller. If that
+	// caller gives up, the other callers get its error and can retry.
+	v, err, _ := s.group.Do(dst.String(), func() (any, error) {
+		if paths, ok := s.c.Get(dst); ok {
+			return paths, nil
+		}
+		paths, err := compute(ctx)
+		if err != nil {
+			return nil, err
+		}
+		sorted := SortPaths(paths).truncate(MaxCombinedPaths)
+		if s.c.ItemCount() < MaxStoreEntries {
+			s.c.Set(dst, sorted)
+		}
+		return sorted, nil
+	})
+	if err != nil {
+		return SortedPaths{}, err
+	}
+	return v.(SortedPaths), nil
 }
