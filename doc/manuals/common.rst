@@ -268,6 +268,9 @@ of the individual fields below.
             As of this writing, the only available underlay protocol is "udpip",
             which is the default. As a result addresses are always <ip>:<port> pairs.
 
+            ``provider`` is a deprecated name for this option.
+            It applies only if ``protocol`` is not set.
+
          .. option:: remote = <ip|hostname>:<port>, required
 
             The IP/UDP address of the corresponding router interface in the neighbor AS. If that router

@@ -26,6 +26,7 @@ import (
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/segment/iface"
+	jsontopo "github.com/scionproto/scion/private/topology/json"
 )
 
 func TestMeta(t *testing.T) {
@@ -271,6 +272,31 @@ func TestIFInfoMapCoreAS(t *testing.T) {
 		},
 	}
 	assert.Equal(t, ifm, c.IFInfoMap)
+}
+
+func TestUnderlayProtocol(t *testing.T) {
+	testCases := map[string]struct {
+		protocol string
+		provider string
+		want     string
+	}{
+		"default":                {want: "udpip"},
+		"protocol":               {protocol: "other", want: "other"},
+		"deprecated provider":    {provider: "other", want: "other"},
+		"protocol over provider": {protocol: "udpip", provider: "other", want: "udpip"},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := jsontopo.LoadFromFile("testdata/core.json")
+			require.NoError(t, err)
+			u := &raw.BorderRouters["borderrouter6-ff00:0:362-1"].Interfaces[91].Underlay
+			//nolint:staticcheck // SA1019: tests the old name.
+			u.Protocol, u.Provider = tc.protocol, tc.provider
+			topo, err := RWTopologyFromJSONTopology(raw)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, topo.IFInfoMap[91].Protocol)
+		})
+	}
 }
 
 func TestBRsCoreAS(t *testing.T) {

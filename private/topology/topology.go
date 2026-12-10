@@ -321,6 +321,15 @@ func (t *RWTopology) populateBR(raw *jsontopo.Topology) error {
 				continue
 			}
 			ifinfo.Protocol = rawIntf.Underlay.Protocol
+			//nolint:staticcheck // SA1019: read to keep supporting the old name.
+			if provider := rawIntf.Underlay.Provider; provider != "" {
+				log.Info(
+					"topology.json; underlay.provider is deprecated, use underlay.protocol",
+					"interface", ifID, "provider", provider)
+				if ifinfo.Protocol == "" {
+					ifinfo.Protocol = provider
+				}
+			}
 			if ifinfo.Protocol == "" { // Backward compatible with older configs
 				ifinfo.Protocol = "udpip"
 			}
