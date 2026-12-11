@@ -1,0 +1,36 @@
+load("@jq.bzl", "jq")
+load("//tools:go.bzl", "go_test")
+
+# Checked by promtool in make lint-monitoring.
+jq(
+    name = "dashboard_rules",
+    srcs = glob(["grafana/*.json"]),
+    out = "dashboard_rules.json",
+    args = ["--slurp"],
+    filter_file = "dashboard_rules.jq",
+)
+
+go_test(
+    name = "go_default_test",
+    srcs = [
+        "metrics_test.go",
+        "monitoring_test.go",
+        "promql_test.go",
+    ],
+    data = glob([
+        "grafana/*.json",
+        "prometheus/*.yml",
+    ]) + ["//doc:manuals/monitoring.rst"],
+    deps = [
+        "//control:go_default_library",
+        "//gateway:go_default_library",
+        "//pkg/addr:go_default_library",
+        "//pkg/private/prom:go_default_library",
+        "//router:go_default_library",
+        "@com_github_prometheus_client_golang//prometheus:go_default_library",
+        "@com_github_prometheus_client_golang//prometheus/collectors:go_default_library",
+        "@com_github_stretchr_testify//assert:go_default_library",
+        "@com_github_stretchr_testify//require:go_default_library",
+        "@in_yaml_go_yaml_v4//:go_default_library",
+    ],
+)

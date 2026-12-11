@@ -1,0 +1,211 @@
+# Default alerting rules for the SCION services.
+#
+# doc/manuals/monitoring.rst explains each alert and its thresholds,
+# and scion-alerts_test.yml tests it. Update both with any change here.
+
+groups:
+  - name: scion-trust
+    rules:
+      # 0 until the first signer is loaded.
+      - alert: SCIONASCertificateExpiry
+        expr: (trustengine_signer_expiration_time_second > 0) - time() < 24 * 3600
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: AS certificate expires in less than 24h
+          description: >-
+            The signer of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}.
+            The AS certificate is not renewed.
+      - alert: SCIONASCertificateExpiry
+        expr: (trustengine_signer_expiration_time_second > 0) - time() < 6 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: AS certificate expires in less than 6h
+          description: >-
+            The signer of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}.
+            The control service cannot sign beacons after that.
+
+      # 0 unless the control service is a CA.
+      - alert: SCIONCACertificateExpiry
+        expr: (renewal_signer_expiration_time_second > 0) - time() < 3 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: CA certificate expires in less than 3d
+          description: >-
+            The CA certificate of {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. No newer CA certificate is in use.
+      - alert: SCIONCACertificateExpiry
+        expr: (renewal_signer_expiration_time_second > 0) - time() < 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: CA certificate expires in less than 1d
+          description: >-
+            The CA certificate of {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. AS certificate renewal fails after that.
+
+      - alert: SCIONTRCExpiry
+        expr: (trustengine_latest_trc_not_after_time_seconds > 0) - time() < 30 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: TRC of the local ISD expires in less than 30d
+          description: >-
+            The latest TRC known to {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. Prepare a TRC update.
+      - alert: SCIONTRCExpiry
+        expr: (trustengine_latest_trc_not_after_time_seconds > 0) - time() < 7 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: TRC of the local ISD expires in less than 7d
+          description: >-
+            The latest TRC known to {{ $labels.instance }} expires in
+            {{ $value | humanizeDuration }}. Without a TRC update, the ISD stops working.
+
+  - name: scion-router
+    rules:
+      # Only links with BFD enabled have this metric.
+      - alert: SCIONRouterInterfaceDown
+        expr: router_interface_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: SCION interface is down
+          description: >-
+            Interface {{ $labels.interface }} of {{ $labels.instance }} ({{ $labels.isd_as }})
+            to {{ $labels.neighbor_isd_as }} is down.
+
+      - alert: SCIONRouterSiblingUnreachable
+        expr: router_sibling_reachable == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Sibling router is unreachable
+          description: >-
+            {{ $labels.instance }} ({{ $labels.isd_as }}) cannot reach the sibling router
+            {{ $labels.sibling }}.
+
+      # The check for more than 1 drop per second keeps idle routers quiet, where a few
+      # stray packets give a high ratio.
+      - alert: SCIONRouterHighDropRate
+        expr: |
+          (
+            sum by (job, instance, isd_as) (rate(router_dropped_pkts_total[5m]))
+            /
+            sum by (job, instance, isd_as) (rate(router_input_pkts_total[5m]))
+          ) > 0.01
+          and on (job, instance, isd_as)
+          sum by (job, instance, isd_as) (rate(router_dropped_pkts_total[5m])) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Router drops more than 1% of packets
+          description: >-
+            {{ $labels.instance }} ({{ $labels.isd_as }}) drops
+            {{ $value | humanizePercentage }} of the received packets.
+      - alert: SCIONRouterHighDropRate
+        expr: |
+          (
+            sum by (job, instance, isd_as) (rate(router_dropped_pkts_total[5m]))
+            /
+            sum by (job, instance, isd_as) (rate(router_input_pkts_total[5m]))
+          ) > 0.05
+          and on (job, instance, isd_as)
+          sum by (job, instance, isd_as) (rate(router_dropped_pkts_total[5m])) > 1
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Router drops more than 5% of packets
+          description: >-
+            {{ $labels.instance }} ({{ $labels.isd_as }}) drops
+            {{ $value | humanizePercentage }} of the received packets.
+
+  - name: scion-beaconing
+    rules:
+      # Beaconing counters appear on first use, so these rules skip counters that don't
+      # exist yet. Non-core ASes must receive beacons though, so the first rule also fires
+      # for a control service that has neither received nor originated a beacon. It uses
+      # the TRC gauge to list all control services.
+      - alert: SCIONBeaconReceptionStalled
+        expr: |
+          (
+            (
+              count by (job, instance) (trustengine_latest_trc_not_after_time_seconds)
+              unless on (job, instance)
+              count by (job, instance) (control_beaconing_originated_beacons_total)
+            )
+            or on (job, instance)
+            count by (job, instance) (control_beaconing_received_beacons_total)
+          )
+          unless on (job, instance)
+          sum by (job, instance) (
+            increase(control_beaconing_received_beacons_total{result=~"ok_.*"}[10m]) > 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Control service receives no beacons
+          description: >-
+            {{ $labels.instance }} has not accepted a beacon in the last 10 minutes.
+
+      - alert: SCIONBeaconOriginationStalled
+        expr: |
+          sum by (job, instance) (increase(control_beaconing_originated_beacons_total[10m]))
+          unless on (job, instance)
+          sum by (job, instance) (
+            increase(control_beaconing_originated_beacons_total{result="ok_success"}[10m]) > 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Control service originates no beacons
+          description: >-
+            {{ $labels.instance }} has not originated a beacon in the last 10 minutes.
+
+      - alert: SCIONBeaconPropagationStalled
+        expr: |
+          sum by (job, instance) (increase(control_beaconing_propagated_beacons_total[10m]))
+          unless on (job, instance)
+          sum by (job, instance) (
+            increase(control_beaconing_propagated_beacons_total{result="ok_success"}[10m]) > 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Control service propagates no beacons
+          description: >-
+            {{ $labels.instance }} has not propagated a beacon in the last 10 minutes.
+
+      - alert: SCIONSegmentRegistrationStalled
+        expr: |
+          sum by (job, instance, seg_type) (
+            increase(control_beaconing_registered_segments_total[10m])
+          )
+          unless on (job, instance, seg_type)
+          sum by (job, instance, seg_type) (
+            increase(control_beaconing_registered_segments_total{result=~"ok_.*"}[10m]) > 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Control service registers no path segments
+          description: >-
+            {{ $labels.instance }} has not registered a {{ $labels.seg_type }} segment in
+            the last 10 minutes.

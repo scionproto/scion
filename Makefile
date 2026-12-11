@@ -120,14 +120,14 @@ antlr:
 write_all_source_files:
 	bazel run //:write_all_source_files
 
-.PHONY: lint lint-bazel lint-bazel-buildifier lint-doc lint-doc-mdlint lint-doc-paths lint-doc-sphinx lint-go lint-go-bazel lint-go-gazelle lint-go-golangci lint-go-semgrep lint-openapi lint-openapi-spectral lint-protobuf lint-protobuf-buf
+.PHONY: lint lint-bazel lint-bazel-buildifier lint-doc lint-doc-mdlint lint-doc-paths lint-doc-sphinx lint-go lint-go-bazel lint-go-gazelle lint-go-golangci lint-go-semgrep lint-monitoring lint-monitoring-promtool lint-openapi lint-openapi-spectral lint-protobuf lint-protobuf-buf
 
 # Enable --keep-going if all goals specified on the command line match the pattern "lint%"
 ifeq ($(filter-out lint%, $(MAKECMDGOALS)), )
 MAKEFLAGS+=--keep-going
 endif
 
-lint: lint-go lint-bazel lint-protobuf lint-openapi lint-doc
+lint: lint-go lint-bazel lint-protobuf lint-openapi lint-doc lint-monitoring
 
 lint-go: lint-go-gazelle lint-go-bazel lint-go-golangci lint-go-semgrep
 
@@ -186,3 +186,14 @@ lint-doc-paths:
 lint-doc-sphinx:
 	$(info ==> $@)
 	@tools/quiet bazel test --config=lint //doc:sphinx_lint_test
+
+lint-monitoring: lint-monitoring-promtool
+
+PROMTOOL=docker run --rm -i -v "${PWD}/dist/monitoring/prometheus:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.5.1
+
+lint-monitoring-promtool:
+	$(info ==> $@)
+	@tools/quiet $(PROMTOOL) check rules scion-alerts.yml
+	@tools/quiet $(PROMTOOL) test rules scion-alerts_test.yml
+	@tools/quiet bazel build --config=quiet //dist/monitoring:dashboard_rules
+	@tools/quiet sh -c '$(PROMTOOL) check rules --lint=none < bazel-bin/dist/monitoring/dashboard_rules.json'

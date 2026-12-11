@@ -1,0 +1,372 @@
+# Tests for scion-alerts.yml, run by make lint-monitoring.
+#
+# time() starts at 0, so expiration times are in seconds after the start.
+
+rule_files:
+  - scion-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: certificate and TRC expiry
+    interval: 1m
+    input_series:
+      # Expire 20h, 5h and 48h after eval_time (15m). 0 means not loaded.
+      - series: trustengine_signer_expiration_time_second{job="cs",instance="as-20h"}
+        values: 72900x20
+      - series: trustengine_signer_expiration_time_second{job="cs",instance="as-5h"}
+        values: 18900x20
+      - series: trustengine_signer_expiration_time_second{job="cs",instance="as-48h"}
+        values: 173700x20
+      - series: trustengine_signer_expiration_time_second{job="cs",instance="as-unset"}
+        values: 0x20
+      # Expire 2d, 12h and 10d after eval_time.
+      - series: renewal_signer_expiration_time_second{job="cs",instance="ca-2d"}
+        values: 173700x20
+      - series: renewal_signer_expiration_time_second{job="cs",instance="ca-12h"}
+        values: 44100x20
+      - series: renewal_signer_expiration_time_second{job="cs",instance="ca-10d"}
+        values: 864900x20
+      - series: renewal_signer_expiration_time_second{job="cs",instance="ca-unset"}
+        values: 0x20
+      # Expire 20d, 3d and 60d after eval_time.
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="trc-20d"}
+        values: 1728900x20
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="trc-3d"}
+        values: 260100x20
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="trc-60d"}
+        values: 5184900x20
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="trc-unset"}
+        values: 0x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SCIONASCertificateExpiry
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SCIONASCertificateExpiry
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: as-20h
+            exp_annotations:
+              summary: AS certificate expires in less than 24h
+              description: >-
+                The signer of as-20h expires in 20h 0m 0s.
+                The AS certificate is not renewed.
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: as-5h
+            exp_annotations:
+              summary: AS certificate expires in less than 24h
+              description: >-
+                The signer of as-5h expires in 5h 0m 0s.
+                The AS certificate is not renewed.
+          - exp_labels:
+              severity: critical
+              job: cs
+              instance: as-5h
+            exp_annotations:
+              summary: AS certificate expires in less than 6h
+              description: >-
+                The signer of as-5h expires in 5h 0m 0s.
+                The control service cannot sign beacons after that.
+      - eval_time: 15m
+        alertname: SCIONCACertificateExpiry
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: ca-2d
+            exp_annotations:
+              summary: CA certificate expires in less than 3d
+              description: >-
+                The CA certificate of ca-2d expires in
+                2d 0h 0m 0s. No newer CA certificate is in use.
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: ca-12h
+            exp_annotations:
+              summary: CA certificate expires in less than 3d
+              description: >-
+                The CA certificate of ca-12h expires in
+                12h 0m 0s. No newer CA certificate is in use.
+          - exp_labels:
+              severity: critical
+              job: cs
+              instance: ca-12h
+            exp_annotations:
+              summary: CA certificate expires in less than 1d
+              description: >-
+                The CA certificate of ca-12h expires in
+                12h 0m 0s. AS certificate renewal fails after that.
+      - eval_time: 15m
+        alertname: SCIONTRCExpiry
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: trc-20d
+            exp_annotations:
+              summary: TRC of the local ISD expires in less than 30d
+              description: >-
+                The latest TRC known to trc-20d expires in
+                20d 0h 0m 0s. Prepare a TRC update.
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: trc-3d
+            exp_annotations:
+              summary: TRC of the local ISD expires in less than 30d
+              description: >-
+                The latest TRC known to trc-3d expires in
+                3d 0h 0m 0s. Prepare a TRC update.
+          - exp_labels:
+              severity: critical
+              job: cs
+              instance: trc-3d
+            exp_annotations:
+              summary: TRC of the local ISD expires in less than 7d
+              description: >-
+                The latest TRC known to trc-3d expires in
+                3d 0h 0m 0s. Without a TRC update, the ISD stops working.
+
+  - name: router interfaces
+    interval: 1m
+    input_series:
+      # Goes down at 2m.
+      - series: router_interface_up{job="br",instance="br1",interface="1",isd_as="1-ff00:0:110",neighbor_isd_as="1-ff00:0:111"}
+        values: 1 1 0 0 0 0
+      - series: router_interface_up{job="br",instance="br1",interface="2",isd_as="1-ff00:0:110",neighbor_isd_as="1-ff00:0:112"}
+        values: 1 1 1 1 1 1
+      # Goes down at 2m.
+      - series: router_sibling_reachable{job="br",instance="br1",isd_as="1-ff00:0:110",sibling="br1-ff00_0_110-2"}
+        values: 1 1 0 0 0 0
+    alert_rule_test:
+      # Down, but not for 1m yet.
+      - eval_time: 2m
+        alertname: SCIONRouterInterfaceDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: SCIONRouterInterfaceDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: br
+              instance: br1
+              interface: "1"
+              isd_as: 1-ff00:0:110
+              neighbor_isd_as: 1-ff00:0:111
+            exp_annotations:
+              summary: SCION interface is down
+              description: >-
+                Interface 1 of br1 (1-ff00:0:110)
+                to 1-ff00:0:111 is down.
+      - eval_time: 3m
+        alertname: SCIONRouterSiblingUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: br
+              instance: br1
+              isd_as: 1-ff00:0:110
+              sibling: br1-ff00_0_110-2
+            exp_annotations:
+              summary: Sibling router is unreachable
+              description: >-
+                br1 (1-ff00:0:110) cannot reach the sibling router
+                br1-ff00_0_110-2.
+
+  - name: router drop rate
+    interval: 1m
+    input_series:
+      # 1000 packets/s in, 2% dropped, split over two reasons.
+      - series: router_input_pkts_total{job="br",instance="br-2pct",isd_as="1-ff00:0:110",interface="1"}
+        values: 0+60000x30
+      - series: router_dropped_pkts_total{job="br",instance="br-2pct",isd_as="1-ff00:0:110",interface="1",reason="invalid"}
+        values: 0+600x30
+      - series: router_dropped_pkts_total{job="br",instance="br-2pct",isd_as="1-ff00:0:110",interface="1",reason="busy_processor"}
+        values: 0+600x30
+      # 1000 packets/s in over two interfaces, 10% dropped.
+      - series: router_input_pkts_total{job="br",instance="br-10pct",isd_as="1-ff00:0:110",interface="1"}
+        values: 0+30000x30
+      - series: router_input_pkts_total{job="br",instance="br-10pct",isd_as="1-ff00:0:110",interface="2"}
+        values: 0+30000x30
+      - series: router_dropped_pkts_total{job="br",instance="br-10pct",isd_as="1-ff00:0:110",interface="1",reason="invalid"}
+        values: 0+6000x30
+      # 0.5% dropped.
+      - series: router_input_pkts_total{job="br",instance="br-low-ratio",isd_as="1-ff00:0:110",interface="1"}
+        values: 0+60000x30
+      - series: router_dropped_pkts_total{job="br",instance="br-low-ratio",isd_as="1-ff00:0:110",interface="1",reason="invalid"}
+        values: 0+300x30
+      # Idle: 10 packets/s in, 50% dropped, but only 5 dropped packets per second.
+      - series: router_input_pkts_total{job="br",instance="br-idle",isd_as="1-ff00:0:110",interface="1"}
+        values: 0+600x30
+      - series: router_dropped_pkts_total{job="br",instance="br-idle",isd_as="1-ff00:0:110",interface="1",reason="invalid"}
+        values: 0+30x30
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SCIONRouterHighDropRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: br
+              instance: br-2pct
+              isd_as: 1-ff00:0:110
+            exp_annotations:
+              summary: Router drops more than 1% of packets
+              description: >-
+                br-2pct (1-ff00:0:110) drops
+                2% of the received packets.
+          - exp_labels:
+              severity: warning
+              job: br
+              instance: br-10pct
+              isd_as: 1-ff00:0:110
+            exp_annotations:
+              summary: Router drops more than 1% of packets
+              description: >-
+                br-10pct (1-ff00:0:110) drops
+                10% of the received packets.
+          - exp_labels:
+              severity: critical
+              job: br
+              instance: br-10pct
+              isd_as: 1-ff00:0:110
+            exp_annotations:
+              summary: Router drops more than 5% of packets
+              description: >-
+                br-10pct (1-ff00:0:110) drops
+                10% of the received packets.
+
+  - name: beaconing
+    interval: 1m
+    input_series:
+      # Every control service exports the TRC gauge.
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="noncore-ok"}
+        values: 1e9x40
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="noncore-stops"}
+        values: 1e9x40
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="noncore-never"}
+        values: 1e9x40
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="core-alone"}
+        values: 1e9x40
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="core-failing"}
+        values: 1e9x40
+      - series: trustengine_latest_trc_not_after_time_seconds{job="cs",instance="noncore-regfail"}
+        values: 1e9x40
+
+      # Healthy non-core AS: receives, propagates and registers.
+      - series: control_beaconing_received_beacons_total{job="cs",instance="noncore-ok",ingress_interface="1",neighbor_isd_as="1-ff00:0:110",result="ok_new"}
+        values: 0+12x40
+      - series: control_beaconing_propagated_beacons_total{job="cs",instance="noncore-ok",start_isd_as="1-ff00:0:110",ingress_interface="1",egress_interface="2",result="ok_success"}
+        values: 0+12x40
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-ok",start_isd_as="1-ff00:0:110",ingress_interface="1",seg_type="up",result="ok_updated"}
+        values: 0+12x40
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-ok",start_isd_as="1-ff00:0:110",ingress_interface="1",seg_type="down",result="ok_success"}
+        values: 0+12x40
+      # Down segment registration at one of two core ASes fails from 10m on.
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-ok",start_isd_as="1-ff00:0:120",ingress_interface="2",seg_type="down",result="err_network"}
+        values: 0x10 0+12x30
+
+      # Down segment registration fails from 10m on, up segments still work.
+      - series: control_beaconing_received_beacons_total{job="cs",instance="noncore-regfail",ingress_interface="1",neighbor_isd_as="1-ff00:0:110",result="ok_new"}
+        values: 0+12x40
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-regfail",start_isd_as="1-ff00:0:110",ingress_interface="1",seg_type="up",result="ok_updated"}
+        values: 0+12x40
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-regfail",start_isd_as="1-ff00:0:110",ingress_interface="1",seg_type="down",result="ok_success"}
+        values: 0+12x10 120x30
+      - series: control_beaconing_registered_segments_total{job="cs",instance="noncore-regfail",start_isd_as="1-ff00:0:110",ingress_interface="1",seg_type="down",result="err_network"}
+        values: 0x10 0+12x30
+
+      # Receives beacons until 10m, then nothing.
+      - series: control_beaconing_received_beacons_total{job="cs",instance="noncore-stops",ingress_interface="1",neighbor_isd_as="1-ff00:0:110",result="ok_updated"}
+        values: 0+12x10 120x30
+
+      # Started without receiving a beacon: the counter does not exist.
+
+      # Core AS without core links: originates, receives nothing.
+      - series: control_beaconing_originated_beacons_total{job="cs",instance="core-alone",egress_interface="1",result="ok_success"}
+        values: 0+12x40
+
+      # Core AS: origination and propagation fail from 10m on.
+      - series: control_beaconing_originated_beacons_total{job="cs",instance="core-failing",egress_interface="1",result="ok_success"}
+        values: 0+12x10 120x30
+      - series: control_beaconing_originated_beacons_total{job="cs",instance="core-failing",egress_interface="1",result="err_network"}
+        values: 0x10 0+12x30
+      - series: control_beaconing_received_beacons_total{job="cs",instance="core-failing",ingress_interface="2",neighbor_isd_as="2-ff00:0:210",result="ok_old"}
+        values: 0+12x40
+      - series: control_beaconing_propagated_beacons_total{job="cs",instance="core-failing",start_isd_as="2-ff00:0:210",ingress_interface="2",egress_interface="3",result="err_network"}
+        values: 0+12x40
+    alert_rule_test:
+      # A control service that has not received a beacon yet fires after 5m.
+      - eval_time: 4m
+        alertname: SCIONBeaconReceptionStalled
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SCIONBeaconReceptionStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: noncore-never
+            exp_annotations:
+              summary: Control service receives no beacons
+              description: >-
+                noncore-never has not accepted a beacon in the last 10 minutes.
+      - eval_time: 30m
+        alertname: SCIONBeaconReceptionStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: noncore-stops
+            exp_annotations:
+              summary: Control service receives no beacons
+              description: >-
+                noncore-stops has not accepted a beacon in the last 10 minutes.
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: noncore-never
+            exp_annotations:
+              summary: Control service receives no beacons
+              description: >-
+                noncore-never has not accepted a beacon in the last 10 minutes.
+      - eval_time: 30m
+        alertname: SCIONBeaconOriginationStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: core-failing
+            exp_annotations:
+              summary: Control service originates no beacons
+              description: >-
+                core-failing has not originated a beacon in the last 10 minutes.
+      - eval_time: 30m
+        alertname: SCIONBeaconPropagationStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: core-failing
+            exp_annotations:
+              summary: Control service propagates no beacons
+              description: >-
+                core-failing has not propagated a beacon in the last 10 minutes.
+      - eval_time: 30m
+        alertname: SCIONSegmentRegistrationStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: cs
+              instance: noncore-regfail
+              seg_type: down
+            exp_annotations:
+              summary: Control service registers no path segments
+              description: >-
+                noncore-regfail has not registered a down segment in
+                the last 10 minutes.

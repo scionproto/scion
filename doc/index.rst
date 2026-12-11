@@ -66,6 +66,7 @@ implementation <https://github.com/scionproto/scion>`_.
    manuals/daemon
    manuals/dispatcher
    manuals/common
+   manuals/monitoring
 
    command/scion/scion
    command/scion-pki/scion-pki
@@ -85,6 +86,7 @@ implementation <https://github.com/scionproto/scion>`_.
   :doc:`manuals/router` |
   :doc:`manuals/gateway` |
   :doc:`manuals/common` |
+  :doc:`manuals/monitoring` |
   :doc:`command/scion-pki/scion-pki`
 
 * **For developers of SCION applications**:
