@@ -1,4 +1,5 @@
 // Copyright 2020 Anapaya Systems
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -382,6 +383,11 @@ func (p *Packet) Decode() error {
 	decoded := make([]gopacket.LayerType, 0, 4)
 	if err := parser.DecodeLayers(p.Bytes, &decoded); err != nil {
 		return err
+	}
+	if a := len(p.Bytes) - len(scionLayer.Contents); int(scionLayer.PayloadLen) != a {
+		return serrors.New("bad packet size",
+			"header", scionLayer.PayloadLen,
+			"actual", a)
 	}
 	if len(decoded) < 2 {
 		return serrors.New("L4 not decoded")
