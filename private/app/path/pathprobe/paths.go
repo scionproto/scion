@@ -102,6 +102,9 @@ type Prober struct {
 	// LocalIP is the local IP endpoint to be used when probing. If not set, the proper will resolve
 	// an appropriate local IP endpoint depending on the path that should be probed. Note, LocalIP
 	// should not be set, unless you know what you are doing.
+	//
+	// With an Underlay, nothing is resolved: LocalIP, if set, is the address requested from the
+	// underlay, and the probes use the address that the underlay assigns.
 	LocalIP net.IP
 	// Metrics injected into snet.DefaultConnector.
 	SCIONPacketConnMetrics snet.SCIONPacketConnMetrics
@@ -109,7 +112,8 @@ type Prober struct {
 	// local AS.
 	Topology snet.Topology
 	// Underlay, if set, opens the underlay connections, for example SNAP
-	// tunnels. See snet.SCIONNetwork.
+	// tunnels. LocalIA and the probed paths must then be those of the AS of
+	// the underlay. See snet.SCIONNetwork.
 	Underlay snet.UnderlayDialer
 }
 
@@ -172,24 +176,38 @@ func (p Prober) GetStatuses(ctx context.Context, paths []snet.Path,
 		Underlay:          p.Underlay,
 	}
 
-	// Resolve all the local IPs per path. We will open one connection
-	// per local IP address.
+	// Group the paths by the local IP to probe them from. We will open one
+	// connection per local IP address.
 	pathsPerIP := map[netip.Addr][]snet.Path{}
-	for _, path := range paths {
-		localIPSlice, err := p.resolveLocalIP(path.UnderlayNextHop())
-		localIP, ok := netip.AddrFromSlice(localIPSlice)
-		if err != nil || !ok {
-			addStatus(
-				PathKey(path),
-				Status{
-					Status:         StatusUnknown,
-					AdditionalInfo: fmt.Sprintf("Failed to resolve local IP: %s", err),
-				},
-			)
-			continue
+	if p.Underlay != nil {
+		// The underlay assigns the address, so the IP towards the next hop
+		// does not matter: probe all paths on one connection. Without
+		// LocalIP, localIP is invalid and the underlay chooses.
+		var localIP netip.Addr
+		if ip, ok := netip.AddrFromSlice(p.LocalIP); ok {
+			localIP = ip.Unmap()
 		}
-		pathsPerIP[localIP] = append(pathsPerIP[localIP], path)
-		addStatus(PathKey(path), Status{Status: StatusTimeout, LocalIP: localIP})
+		if len(paths) > 0 {
+			pathsPerIP[localIP] = paths
+		}
+	} else {
+		for _, path := range paths {
+			localIPSlice, err := p.resolveLocalIP(path.UnderlayNextHop())
+			localIP, ok := netip.AddrFromSlice(localIPSlice)
+			if err != nil || !ok {
+				addStatus(
+					PathKey(path),
+					Status{
+						Status:         StatusUnknown,
+						AdditionalInfo: fmt.Sprintf("Failed to resolve local IP: %s", err),
+					},
+				)
+				continue
+			}
+			// A 16-byte IPv4 address (e.g., from net.ParseIP) is still IPv4.
+			localIP = localIP.Unmap()
+			pathsPerIP[localIP] = append(pathsPerIP[localIP], path)
+		}
 	}
 
 	// Sequence number for the sent traceroute packets.
@@ -212,9 +230,19 @@ func (p Prober) GetStatuses(ctx context.Context, paths []snet.Path,
 			// not the local IP towards the next hop.
 			srcIP := localIP
 			if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok {
-				if ip, ok := netip.AddrFromSlice(ua.IP); ok && !ip.IsUnspecified() {
-					srcIP = ip.Unmap()
+				// Unmap first: ::ffff:0.0.0.0 is not unspecified.
+				if ip, ok := netip.AddrFromSlice(ua.IP); ok {
+					if ip = ip.Unmap(); !ip.IsUnspecified() {
+						srcIP = ip
+					}
 				}
+			}
+			if !srcIP.IsValid() || srcIP.IsUnspecified() {
+				return serrors.New("no local IP to probe from",
+					"local_addr", conn.LocalAddr())
+			}
+			for _, path := range paths {
+				addStatus(PathKey(path), Status{Status: StatusTimeout, LocalIP: srcIP})
 			}
 
 			// Send probe for each path.
