@@ -118,9 +118,13 @@ type BRInterface struct {
 
 // Underlay is the underlay information for a BR interface.
 type Underlay struct {
+	Protocol string `json:"protocol,omitempty"`
+	// Deprecated: Provider is the former name of Protocol.
+	// It applies only if Protocol is empty.
 	Provider string `json:"provider,omitempty"`
 	Local    string `json:"local,omitempty"`
 	Remote   string `json:"remote,omitempty"`
+	Options  string `json:"options,omitempty"`
 }
 
 // BFD configuration.

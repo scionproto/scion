@@ -26,6 +26,7 @@ import (
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/segment/iface"
+	jsontopo "github.com/scionproto/scion/private/topology/json"
 )
 
 func TestMeta(t *testing.T) {
@@ -194,7 +195,7 @@ func TestIFInfoMap(t *testing.T) {
 			ID:           1,
 			BRName:       "br1-ff00:0:311-1",
 			InternalAddr: netip.MustParseAddrPort("10.1.0.1:0"),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        "192.0.2.1:44997",
 			Remote:       "192.0.2.2:44998",
 			IA:           addr.MustParseIA("1-ff00:0:312"),
@@ -210,7 +211,7 @@ func TestIFInfoMap(t *testing.T) {
 			ID:           3,
 			BRName:       "br1-ff00:0:311-1",
 			InternalAddr: netip.MustParseAddrPort("10.1.0.1:0"),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        "[2001:db8:a0b:12f0::1]:44997",
 			Remote:       "[2001:db8:a0b:12f0::2]:44998",
 			IA:           addr.MustParseIA("1-ff00:0:314"),
@@ -221,7 +222,7 @@ func TestIFInfoMap(t *testing.T) {
 			ID:           8,
 			BRName:       "br1-ff00:0:311-1",
 			InternalAddr: netip.MustParseAddrPort("10.1.0.1:0"),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        ":44997",
 			Remote:       "192.0.2.3:44998",
 			IA:           addr.MustParseIA("1-ff00:0:313"),
@@ -232,7 +233,7 @@ func TestIFInfoMap(t *testing.T) {
 			ID:           11,
 			BRName:       "br1-ff00:0:311-2",
 			InternalAddr: netip.MustParseAddrPort(`[2001:db8:a0b:12f0::1%some-internal-zone]:0`),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        `[2001:db8:a0b:12f0::1%some-local-zone]:44897`,
 			Remote:       `[2001:db8:a0b:12f0::2%some-remote-zone]:44898`,
 			IA:           addr.MustParseIA("1-ff00:0:314"),
@@ -251,7 +252,7 @@ func TestIFInfoMapCoreAS(t *testing.T) {
 			ID:           91,
 			BRName:       "borderrouter6-ff00:0:362-1",
 			InternalAddr: netip.MustParseAddrPort("10.1.0.1:0"),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        "192.0.2.1:4997",
 			Remote:       "192.0.2.2:4998",
 			IA:           addr.MustParseIA("6-ff00:0:363"),
@@ -262,7 +263,7 @@ func TestIFInfoMapCoreAS(t *testing.T) {
 			ID:           32,
 			BRName:       "borderrouter6-ff00:0:362-9",
 			InternalAddr: netip.MustParseAddrPort("[2001:db8:a0b:12f0::2]:0"),
-			Provider:     "udpip",
+			Protocol:     "udpip",
 			Local:        "[2001:db8:a0b:12f0::1]:4997",
 			Remote:       "[2001:db8:a0b:12f0::2]:4998",
 			IA:           addr.MustParseIA("6-ff00:0:364"),
@@ -271,6 +272,31 @@ func TestIFInfoMapCoreAS(t *testing.T) {
 		},
 	}
 	assert.Equal(t, ifm, c.IFInfoMap)
+}
+
+func TestUnderlayProtocol(t *testing.T) {
+	testCases := map[string]struct {
+		protocol string
+		provider string
+		want     string
+	}{
+		"default":                {want: "udpip"},
+		"protocol":               {protocol: "other", want: "other"},
+		"deprecated provider":    {provider: "other", want: "other"},
+		"protocol over provider": {protocol: "udpip", provider: "other", want: "udpip"},
+	}
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			raw, err := jsontopo.LoadFromFile("testdata/core.json")
+			require.NoError(t, err)
+			u := &raw.BorderRouters["borderrouter6-ff00:0:362-1"].Interfaces[91].Underlay
+			//nolint:staticcheck // SA1019: tests the old name.
+			u.Protocol, u.Provider = tc.protocol, tc.provider
+			topo, err := RWTopologyFromJSONTopology(raw)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, topo.IFInfoMap[91].Protocol)
+		})
+	}
 }
 
 func TestBRsCoreAS(t *testing.T) {
