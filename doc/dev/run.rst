@@ -202,8 +202,12 @@ IPv6 addresses must be enclosed in brackets, e.g. ``[fd00:f00d:cafe:9000::2]:310
 The services export Prometheus metrics on the address of their host, on the same ports as with
 :program:`scion.sh`: the router on 30442, the control service on 30452 and the daemon on 30455.
 With :option:`testgen --monitoring`, the lab also runs Prometheus with the
-:doc:`default alert rules and dashboards </manuals/monitoring>`, and Grafana. To see an alert fire,
-take an inter-AS link down::
+:doc:`default alert rules and dashboards </manuals/monitoring>`, and Grafana. To give the dashboards
+something to show, ping between all ASes until you press Ctrl-C::
+
+   bazel run --run_in_cwd //testing/clab/cmd/traffic
+
+To see an alert fire, take an inter-AS link down::
 
    docker exec clab-scion-1-ff00_0_110-host-1 ip link set eth1 down
 
@@ -320,10 +324,10 @@ testgen
 .. option:: --monitoring
 
    Add a Prometheus and a Grafana node to the lab, with the
-   :doc:`default alert rules and dashboards </manuals/monitoring>`. They get the second and third
-   address of the management network; with the default :option:`--network <testgen --network>`,
-   Prometheus is at ``http://10.0.0.2:9090`` and Grafana at ``http://10.0.0.3:3000``. Grafana
-   shows the dashboards without a login.
+   :doc:`default alert rules and dashboards </manuals/monitoring>`. With the default
+   :option:`--network <testgen --network>`, Prometheus is at ``http://10.0.0.253:9090`` and
+   Grafana at ``http://10.0.0.254:3000``; :program:`testgen` prints both. Grafana shows the
+   dashboards without a login.
 
 .. option:: --isd-dir
 

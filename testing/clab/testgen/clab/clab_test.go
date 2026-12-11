@@ -193,12 +193,13 @@ links:
 	prom := clab.Topology.Nodes["prometheus"]
 	require.NotNil(t, prom)
 	assert.Equal(t, prometheusImage, prom.Image)
-	assert.Equal(t, "10.0.0.2", prom.MgmtIPv4)
-	assert.Equal(t, "fd00:f00d:cafe::2", prom.MgmtIPv6)
+	assert.Equal(t, "10.0.0.253", prom.MgmtIPv4)
+	assert.Equal(t, "fd00:f00d:cafe::fd", prom.MgmtIPv6)
 	assert.Equal(t, []string{"monitoring/prometheus:/etc/prometheus:ro"}, prom.Binds)
 	graf := clab.Topology.Nodes["grafana"]
 	require.NotNil(t, graf)
-	assert.Equal(t, "10.0.0.3", graf.MgmtIPv4)
+	assert.Equal(t, "10.0.0.254", graf.MgmtIPv4)
+	assert.Equal(t, "fd00:f00d:cafe::fe", graf.MgmtIPv6)
 
 	raw, err = os.ReadFile(filepath.Join(dir.Monitoring(), "prometheus/prometheus.yml"))
 	require.NoError(t, err)
@@ -226,7 +227,7 @@ links:
 	raw, err = os.ReadFile(filepath.Join(dir.Monitoring(),
 		"grafana/provisioning/datasources/prometheus.yml"))
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), "url: http://10.0.0.2:9090")
+	assert.Contains(t, string(raw), "url: http://10.0.0.253:9090")
 	for _, f := range []string{
 		"prometheus/scion-alerts.yml",
 		"grafana/provisioning/dashboards/scion.yml",

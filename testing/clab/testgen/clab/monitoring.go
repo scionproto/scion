@@ -42,11 +42,13 @@ const (
 	jobDaemon  = "SD"
 )
 
-// monitoringAddrs returns .2 and .3 of the management network.
-// [hydrate.NewClabAllocator] keeps its first /24 (/120 for IPv6) free for the
-// gateway, which takes .1.
+// monitoringAddrs returns .253 and .254 of the management network.
+// [hydrate.NewClabAllocator] leaves its first /24 (/120 for IPv6) to Docker,
+// which hands out addresses from the bottom.
 func monitoringAddrs(mgmt netip.Prefix) (prometheus, grafana netip.Addr) {
-	prometheus = mgmt.Addr().Next().Next()
+	b := mgmt.Masked().Addr().AsSlice()
+	b[len(b)-1] = 253
+	prometheus, _ = netip.AddrFromSlice(b)
 	return prometheus, prometheus.Next()
 }
 
