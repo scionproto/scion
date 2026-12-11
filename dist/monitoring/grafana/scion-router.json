@@ -555,6 +555,95 @@
       ]
     },
     {
+      "type": "nodeGraph",
+      "title": "AS map",
+      "description": "ASes and links that the routers know. An AS shows what it receives from its neighbors, a link on hover what it carries in both directions. Red marks a down interface. The ISD-AS and instance filters do not apply.",
+      "id": 32,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 18,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "nodes": {
+          "mainStatUnit": "Mbit/s"
+        },
+        "edges": {
+          "mainStatUnit": "Mbit/s"
+        },
+        "zoomMode": "cooperative",
+        "layoutAlgorithm": "layered"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "nodes",
+          "expr": "label_join(label_join(\nlabel_replace(8e-6 * sum by (isd_as) (rate(router_input_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval])) and on (isd_as) (min by (isd_as) (router_interface_up{job=~\"$job\"}) == 0), \"color\", \"red\", \"\", \"\")\nor on (isd_as) label_replace(8e-6 * sum by (isd_as) (rate(router_input_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval])), \"color\", \"green\", \"\", \"\")\nor on (isd_as) 8e-6 * sum by (isd_as) (label_join(rate(router_output_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval]), \"isd_as\", \"\", \"neighbor_isd_as\")),\n\"id\", \"\", \"isd_as\"), \"title\", \"\", \"isd_as\")",
+          "format": "table",
+          "range": false,
+          "instant": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "edges",
+          "expr": "label_join(label_join(label_join(\nlabel_replace(8e-6 * (sum by (isd_as, neighbor_isd_as) (rate(router_input_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval])) + sum by (isd_as, neighbor_isd_as) (rate(router_output_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval]))) and on (isd_as, neighbor_isd_as) (min by (isd_as, neighbor_isd_as) (router_interface_up{job=~\"$job\"}) == 0), \"color\", \"red\", \"\", \"\")\nor on (isd_as, neighbor_isd_as) 8e-6 * (sum by (isd_as, neighbor_isd_as) (rate(router_input_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval])) + sum by (isd_as, neighbor_isd_as) (rate(router_output_bytes_total{job=~\"$job\", interface=~\"[0-9]+\"}[$__rate_interval]))),\n\"source\", \"\", \"isd_as\"), \"target\", \"\", \"neighbor_isd_as\"),\n\"id\", \" → \", \"isd_as\", \"neighbor_isd_as\")",
+          "format": "table",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "unary",
+            "alias": "mainstat",
+            "timeSeries": false,
+            "unary": {
+              "operator": "abs",
+              "fieldName": "Value #nodes"
+            }
+          }
+        },
+        {
+          "id": "calculateField",
+          "options": {
+            "mode": "unary",
+            "alias": "mainstat",
+            "timeSeries": false,
+            "unary": {
+              "operator": "abs",
+              "fieldName": "Value #edges"
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "mainstat": "Traffic",
+              "color": "Red: interface down"
+            }
+          }
+        }
+      ]
+    },
+    {
       "type": "row",
       "title": "Interfaces",
       "collapsed": false,
@@ -562,7 +651,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 10
+        "y": 28
       },
       "id": 9,
       "panels": []
@@ -570,7 +659,7 @@
     {
       "type": "state-timeline",
       "title": "Interface state",
-      "description": "BFD state. Links without BFD are not shown.",
+      "description": "BFD state of the interfaces that were down in the time range. Links without BFD are not shown.",
       "id": 10,
       "datasource": {
         "type": "prometheus",
@@ -580,7 +669,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 11
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -646,8 +735,19 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "router_interface_up{job=~\"$job\", instance=~\"$instance\"}",
+          "expr": "router_interface_up{job=~\"$job\", instance=~\"$instance\"}\nand on (instance, interface) (min_over_time(router_interface_up{job=~\"$job\", instance=~\"$instance\"}[$__range] @ end()) == 0)",
           "legendFormat": "{{instance}} #{{interface}} to {{neighbor_isd_as}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "min(router_interface_up{job=~\"$job\", instance=~\"$instance\"})\nunless on () (min_over_time(router_interface_up{job=~\"$job\", instance=~\"$instance\"}[$__range] @ end()) == 0)",
+          "legendFormat": "All interfaces up",
           "range": true,
           "instant": false
         }
@@ -656,7 +756,7 @@
     {
       "type": "state-timeline",
       "title": "Sibling reachability",
-      "description": "BFD state.",
+      "description": "BFD state of the siblings that were unreachable in the time range.",
       "id": 11,
       "datasource": {
         "type": "prometheus",
@@ -666,7 +766,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 11
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -732,8 +832,19 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "router_sibling_reachable{job=~\"$job\", instance=~\"$instance\"}",
+          "expr": "router_sibling_reachable{job=~\"$job\", instance=~\"$instance\"}\nand on (instance, sibling) (min_over_time(router_sibling_reachable{job=~\"$job\", instance=~\"$instance\"}[$__range] @ end()) == 0)",
           "legendFormat": "{{instance}} to {{sibling}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "min(router_sibling_reachable{job=~\"$job\", instance=~\"$instance\"})\nunless on () (min_over_time(router_sibling_reachable{job=~\"$job\", instance=~\"$instance\"}[$__range] @ end()) == 0)",
+          "legendFormat": "All siblings reachable",
           "range": true,
           "instant": false
         }
@@ -752,7 +863,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 19
+        "y": 37
       },
       "fieldConfig": {
         "defaults": {
@@ -827,7 +938,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 19
+        "y": 37
       },
       "fieldConfig": {
         "defaults": {
@@ -897,7 +1008,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 45
       },
       "id": 14,
       "panels": []
@@ -914,7 +1025,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 28
+        "y": 46
       },
       "fieldConfig": {
         "defaults": {
@@ -977,7 +1088,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 28
+        "y": 46
       },
       "fieldConfig": {
         "defaults": {
@@ -1041,7 +1152,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 36
+        "y": 54
       },
       "fieldConfig": {
         "defaults": {
@@ -1105,7 +1216,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 36
+        "y": 54
       },
       "fieldConfig": {
         "defaults": {
@@ -1169,7 +1280,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 44
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1233,7 +1344,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 44
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1292,7 +1403,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 52
+        "y": 70
       },
       "id": 21,
       "panels": []
@@ -1310,7 +1421,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 53
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1392,7 +1503,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 53
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1456,7 +1567,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 53
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1515,7 +1626,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 61
+        "y": 79
       },
       "id": 25,
       "panels": []
@@ -1533,7 +1644,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 62
+        "y": 80
       },
       "fieldConfig": {
         "defaults": {
@@ -1598,7 +1709,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 62
+        "y": 80
       },
       "fieldConfig": {
         "defaults": {
@@ -1658,7 +1769,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 88
       },
       "id": 28,
       "panels": []
@@ -1676,7 +1787,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 71
+        "y": 89
       },
       "fieldConfig": {
         "defaults": {
@@ -1739,7 +1850,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 71
+        "y": 89
       },
       "fieldConfig": {
         "defaults": {
@@ -1802,7 +1913,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 71
+        "y": 89
       },
       "fieldConfig": {
         "defaults": {

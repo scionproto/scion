@@ -148,8 +148,8 @@ Dashboards
 ==========
 
 SCION Router
-   Interface and sibling state, BFD, traffic by interface, traffic type and packet size, drops
-   by reason and interface, and known service instances.
+   A map of the ASes and links, interface and sibling state, BFD, traffic by interface, traffic
+   type and packet size, drops by reason and interface, and known service instances.
 
 SCION Control Service
    Expiry of the signer, the CA certificate and the TRC, beaconing, path segment lookups and

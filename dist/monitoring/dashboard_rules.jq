@@ -10,6 +10,7 @@
           expr: (
             .expr
             | gsub("\\$__rate_interval"; "5m")
+            | gsub("\\$__range"; "1h")
             | gsub("\\$\\{?[a-z_]+\\}?"; ".*")
           )
         }
