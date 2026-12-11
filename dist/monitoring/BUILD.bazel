@@ -1,4 +1,5 @@
 load("@jq.bzl", "jq")
+load("@rules_go//go:def.bzl", "go_library")
 load("//tools:go.bzl", "go_test")
 
 # Checked by promtool in make lint-monitoring.
@@ -33,4 +34,17 @@ go_test(
         "@com_github_stretchr_testify//require:go_default_library",
         "@in_yaml_go_yaml_v4//:go_default_library",
     ],
+)
+
+go_library(
+    name = "go_default_library",
+    srcs = ["monitoring.go"],
+    embedsrcs = [
+        "grafana/scion-control.json",
+        "grafana/scion-gateway.json",
+        "grafana/scion-router.json",
+        "prometheus/scion-alerts.yml",
+    ],
+    importpath = "github.com/scionproto/scion/dist/monitoring",
+    visibility = ["//visibility:public"],
 )

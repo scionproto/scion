@@ -54,6 +54,7 @@ func TestPipelineEndToEnd(t *testing.T) {
 	cfg := testgen.DefaultConfig()
 	cfg.TopoFile = topoFile
 	cfg.OutDir = gen
+	cfg.Monitoring = true
 	require.NoError(t, testgen.Run(cfg))
 
 	// Expected artifacts exist. AS 110's two untagged links share a single
@@ -71,6 +72,8 @@ func TestPipelineEndToEnd(t *testing.T) {
 		"ASff00_0_110/crypto/as/cp-as.key",
 		"ASff00_0_110/keys/master0.key",
 		"ASff00_0_110/keys/master1.key",
+		"monitoring/prometheus/prometheus.yml",
+		"monitoring/grafana/dashboards/scion-router.json",
 	} {
 		assert.FileExists(t, filepath.Join(gen, p), p)
 	}
@@ -118,10 +121,12 @@ func TestPipelineEndToEnd(t *testing.T) {
 	var rc routerconfig.Config
 	require.NoError(t, toml.Unmarshal(byName["br1-ff00_0_110-1.toml"], &rc))
 	assert.Equal(t, "br1-ff00_0_110-1", rc.General.ID)
+	assert.Equal(t, "10.0.1.2:30442", rc.Metrics.Prometheus)
 
 	var cc controlconfig.Config
 	require.NoError(t, toml.Unmarshal(byName["cs1-ff00_0_110-1.toml"], &cc))
 	assert.Equal(t, controlconfig.InProcess, cc.CA.Mode)
+	assert.Equal(t, "10.0.1.2:30452", cc.Metrics.Prometheus)
 }
 
 func TestPipelineDeterministic(t *testing.T) {

@@ -42,18 +42,21 @@ func sampleConfig() config.Config {
 				ID:                "br1-ff00_0_110-1",
 				InternalInterface: ap("10.0.0.1:30042"),
 				APIAddr:           ap("10.0.0.1:30442"),
+				MetricsAddr:       ap("10.0.0.1:42100"),
 				SCIONMTU:          1400,
 			},
 			Control: &config.Control{
-				ID:      "cs1-ff00_0_110-1",
-				Address: ap("10.0.0.1:30252"),
-				APIAddr: ap("10.0.0.1:30452"),
-				Issuing: true,
+				ID:          "cs1-ff00_0_110-1",
+				Address:     ap("10.0.0.1:30252"),
+				APIAddr:     ap("10.0.0.1:30452"),
+				MetricsAddr: ap("10.0.0.1:42000"),
+				Issuing:     true,
 			},
 			Daemon: &config.Daemon{
-				ID:      "sd1-ff00_0_110",
-				Address: ap("10.0.0.1:30255"),
-				APIAddr: ap("10.0.0.1:30455"),
+				ID:          "sd1-ff00_0_110",
+				Address:     ap("10.0.0.1:30255"),
+				APIAddr:     ap("10.0.0.1:30455"),
+				MetricsAddr: ap("10.0.0.1:42300"),
 			},
 			Neighbors: []config.Neighbor{{
 				ISDAS:        addr.MustParseIA("1-ff00:0:111"),
@@ -92,16 +95,19 @@ func TestRenderDecodesThroughRealConfigs(t *testing.T) {
 	require.NoError(t, toml.Unmarshal(byName["br1-ff00_0_110-1.toml"], &rc))
 	assert.Equal(t, "br1-ff00_0_110-1", rc.General.ID)
 	assert.Equal(t, "10.0.0.1:30442", rc.API.Addr)
+	assert.Equal(t, "10.0.0.1:42100", rc.Metrics.Prometheus)
 
 	var cc controlconfig.Config
 	require.NoError(t, toml.Unmarshal(byName["cs1-ff00_0_110-1.toml"], &cc))
 	assert.Equal(t, "cs1-ff00_0_110-1", cc.General.ID)
 	assert.Equal(t, controlconfig.InProcess, cc.CA.Mode)
+	assert.Equal(t, "10.0.0.1:42000", cc.Metrics.Prometheus)
 
 	var dc daemonconfig.Config
 	require.NoError(t, toml.Unmarshal(byName["sd1-ff00_0_110.toml"], &dc))
 	assert.Equal(t, "sd1-ff00_0_110", dc.General.ID)
 	assert.Equal(t, "10.0.0.1:30255", dc.SD.Address)
+	assert.Equal(t, "10.0.0.1:42300", dc.Metrics.Prometheus)
 }
 
 func TestRenderOnlyPresentElements(t *testing.T) {
@@ -116,4 +122,8 @@ func TestRenderOnlyPresentElements(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	assert.Equal(t, "br1-ff00_0_110-2.toml", files[0].Name)
+
+	var rc routerconfig.Config
+	require.NoError(t, toml.Unmarshal(files[0].Content, &rc))
+	assert.Empty(t, rc.Metrics.Prometheus)
 }

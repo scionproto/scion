@@ -3,10 +3,14 @@ load("//tools:go.bzl", "go_test")
 
 go_library(
     name = "go_default_library",
-    srcs = ["clab.go"],
+    srcs = [
+        "clab.go",
+        "monitoring.go",
+    ],
     importpath = "github.com/scionproto/scion/testing/clab/testgen/clab",
     visibility = ["//visibility:public"],
     deps = [
+        "//dist/monitoring:go_default_library",
         "//pkg/addr:go_default_library",
         "//pkg/private/serrors:go_default_library",
         "//testing/clab/testgen/hydrate:go_default_library",

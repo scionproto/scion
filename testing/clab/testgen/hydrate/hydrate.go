@@ -43,6 +43,10 @@ const (
 	daemonPort         = 30255
 	daemonAPIPort      = 41300
 	routerAPIPort      = 41100
+	// The metrics ports of scion.sh topology.
+	controlMetricsPort = 30452
+	routerMetricsPort  = 30442
+	daemonMetricsPort  = 30455
 )
 
 // Network is the fully resolved topology with all addressing assigned.
@@ -76,9 +80,10 @@ type Host struct {
 
 // Service is a control/daemon service endpoint.
 type Service struct {
-	ID   string
-	Addr netip.AddrPort
-	API  netip.AddrPort
+	ID      string
+	Addr    netip.AddrPort
+	API     netip.AddrPort
+	Metrics netip.AddrPort
 }
 
 // BorderRouter is a resolved border router.
@@ -88,6 +93,7 @@ type BorderRouter struct {
 	Label        string // the link suffix tag (e.g. "A"); empty for the default group
 	InternalAddr netip.AddrPort
 	APIAddr      netip.AddrPort
+	MetricsAddr  netip.AddrPort
 	Interfaces   []*Interface
 }
 
@@ -232,6 +238,7 @@ func layoutHosts(a *AS) {
 		br.Host = name
 		br.InternalAddr = netip.AddrPortFrom(ha, routerInternalPort)
 		br.APIAddr = netip.AddrPortFrom(ha, routerAPIPort)
+		br.MetricsAddr = netip.AddrPortFrom(ha, routerMetricsPort)
 		// Assign data-plane interface names (eth1, eth2, …) to the border
 		// router's external interfaces, sorted by interface id. eth0 is the
 		// containerlab management interface.
@@ -253,16 +260,18 @@ func layoutHosts(a *AS) {
 	h1.Control = true
 	h1.Daemon = true
 	a.Control = Service{
-		ID:   fmt.Sprintf("cs%s-1", iaFile),
-		Addr: netip.AddrPortFrom(h1.Addr, controlPort),
-		API:  netip.AddrPortFrom(h1.Addr, controlAPIPort),
+		ID:      fmt.Sprintf("cs%s-1", iaFile),
+		Addr:    netip.AddrPortFrom(h1.Addr, controlPort),
+		API:     netip.AddrPortFrom(h1.Addr, controlAPIPort),
+		Metrics: netip.AddrPortFrom(h1.Addr, controlMetricsPort),
 	}
 	a.Daemon = Service{
 		// The daemon's element id is conventionally "sd"; the controller also
 		// keys on the exact file name sd.toml.
-		ID:   "sd",
-		Addr: netip.AddrPortFrom(h1.Addr, daemonPort),
-		API:  netip.AddrPortFrom(h1.Addr, daemonAPIPort),
+		ID:      "sd",
+		Addr:    netip.AddrPortFrom(h1.Addr, daemonPort),
+		API:     netip.AddrPortFrom(h1.Addr, daemonAPIPort),
+		Metrics: netip.AddrPortFrom(h1.Addr, daemonMetricsPort),
 	}
 }
 

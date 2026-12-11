@@ -50,6 +50,9 @@ func (d Dir) Clab(labName string) string {
 	return filepath.Join(d.base, labName+".clab.yml")
 }
 
+// Monitoring returns the directory of the Prometheus and Grafana configuration.
+func (d Dir) Monitoring() string { return filepath.Join(d.base, "monitoring") }
+
 // Instructions returns the path of the run instructions file.
 func (d Dir) Instructions() string { return filepath.Join(d.base, "INSTRUCTIONS.md") }
 

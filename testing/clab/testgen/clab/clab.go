@@ -54,6 +54,9 @@ type Options struct {
 	MgmtV4 netip.Prefix
 	// MgmtV6 is the IPv6 management subnet; the zero value disables IPv6 mgmt.
 	MgmtV6 netip.Prefix
+	// Monitoring adds Prometheus and Grafana nodes, set up with [monitoring.Files].
+	// It requires MgmtV4.
+	Monitoring bool
 }
 
 // Generate writes the containerlab topology file.
@@ -70,6 +73,14 @@ func Generate(network *hydrate.Network, dir out.Dir, opts Options, w io.Writer) 
 		return err
 	}
 	fmt.Fprintf(w, "clab: wrote %s\n", dir.Clab(opts.LabName))
+	if opts.Monitoring {
+		prometheus, grafana := monitoringAddrs(opts.MgmtV4)
+		if err := writeMonitoring(network, dir, prometheus); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "clab: Prometheus at http://%s, Grafana at http://%s\n",
+			netip.AddrPortFrom(prometheus, 9090), netip.AddrPortFrom(grafana, 3000))
+	}
 	return nil
 }
 
@@ -98,6 +109,7 @@ type nodeDefaults struct {
 }
 
 type node struct {
+	Image    string            `yaml:"image,omitempty"`
 	MgmtIPv4 string            `yaml:"mgmt-ipv4,omitempty"`
 	MgmtIPv6 string            `yaml:"mgmt-ipv6,omitempty"`
 	Env      map[string]string `yaml:"env,omitempty"`
@@ -152,6 +164,14 @@ func buildTopology(network *hydrate.Network, dir out.Dir, opts Options) (*clabTo
 		}
 	}
 	t.Topology.Links = buildLinks(network)
+	if opts.Monitoring {
+		prometheus, grafana, err := monitoringNodes(dir, opts)
+		if err != nil {
+			return nil, err
+		}
+		t.Topology.Nodes["prometheus"] = prometheus
+		t.Topology.Nodes["grafana"] = grafana
+	}
 	for _, as := range network.ASes {
 		for _, host := range as.Hosts {
 			hl := host.HostLink

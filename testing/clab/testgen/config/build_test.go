@@ -69,6 +69,9 @@ func TestHostConfigBorderRouterHost(t *testing.T) {
 	require.NotNil(t, got.Control)
 	require.NotNil(t, got.Daemon)
 	assert.True(t, got.Control.Issuing)
+	assert.Equal(t, "10.0.1.2:30442", got.Router.MetricsAddr.String())
+	assert.Equal(t, "10.0.1.2:30452", got.Control.MetricsAddr.String())
+	assert.Equal(t, "10.0.1.2:30455", got.Daemon.MetricsAddr.String())
 	// Neighbor 111 is reachable as a CHILD.
 	require.Len(t, got.Neighbors, 1)
 	assert.Equal(t, addr.MustParseIA("1-ff00:0:111"), got.Neighbors[0].ISDAS)

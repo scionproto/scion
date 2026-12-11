@@ -44,6 +44,7 @@ func cmd() *cobra.Command {
 		isdDir     bool
 		labName    string
 		hostLinks  bool
+		monitoring bool
 	}
 
 	c := &cobra.Command{
@@ -82,6 +83,7 @@ clab and instructions.`,
 				ISDDir:     flags.isdDir,
 				LabName:    flags.labName,
 				HostLinks:  flags.hostLinks,
+				Monitoring: flags.monitoring,
 				Writer:     c.OutOrStdout(),
 			})
 		},
@@ -93,6 +95,9 @@ clab and instructions.`,
 	c.Flags().StringVar(&flags.labName, "name", "scion", "containerlab lab name")
 	c.Flags().BoolVar(&flags.hostLinks, "host-links", false,
 		"Link every AS's host-1 node to this machine, giving it a dedicated address in each AS",
+	)
+	c.Flags().BoolVar(&flags.monitoring, "monitoring", false,
+		"Add Prometheus and Grafana nodes with the default alert rules and dashboards",
 	)
 	c.Flags().StringVarP(&flags.out, "out", "o", "gen", "Output directory")
 	c.Flags().StringVar(&flags.topo, "topo", "topology/default.topo",

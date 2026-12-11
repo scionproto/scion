@@ -57,6 +57,8 @@ type Config struct {
 	// HostLinks adds a link between every AS's host-1 node and the machine
 	// running the lab, giving that machine a dedicated address in each AS.
 	HostLinks bool
+	// Monitoring adds Prometheus and Grafana to the lab.
+	Monitoring bool
 	// Writer receives progress output.
 	Writer io.Writer
 }
@@ -156,9 +158,10 @@ func Run(cfg Config) error {
 		labName = "scion"
 	}
 	if err := clab.Generate(network, dir, clab.Options{
-		LabName: labName,
-		MgmtV4:  mgmtV4(cfg.NetworkV4),
-		MgmtV6:  mgmtV6(cfg.NetworkV6),
+		LabName:    labName,
+		MgmtV4:     mgmtV4(cfg.NetworkV4),
+		MgmtV6:     mgmtV6(cfg.NetworkV6),
+		Monitoring: cfg.Monitoring,
 	}, w); err != nil {
 		return err
 	}

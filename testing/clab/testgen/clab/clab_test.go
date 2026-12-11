@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -166,4 +167,84 @@ links:
 			Target: "host", Phase: "on-exit",
 		},
 	}, n111.Stages.CreateLinks.Exec)
+}
+
+func TestGenerateMonitoring(t *testing.T) {
+	t.Parallel()
+	n := hydrateTopo(t, `
+ASes:
+  "1-ff00:0:110": {core: true, voting: true, authoritative: true, issuing: true}
+  "1-ff00:0:111": {cert_issuer: 1-ff00:0:110, underlay: UDP/IPv6}
+links:
+  - {a: "1-ff00:0:110#1", b: "1-ff00:0:111#41", linkAtoB: CHILD, underlay: UDP/IPv6}
+`)
+	dir := out.New(t.TempDir(), false)
+	require.NoError(t, Generate(n, dir, Options{
+		LabName:    "mon",
+		MgmtV4:     netip.MustParsePrefix("10.0.0.0/16"),
+		MgmtV6:     netip.MustParsePrefix("fd00:f00d:cafe::/64"),
+		Monitoring: true,
+	}, io.Discard))
+
+	raw, err := os.ReadFile(dir.Clab("mon"))
+	require.NoError(t, err)
+	var clab clabTopology
+	require.NoError(t, yaml.Unmarshal(raw, &clab))
+	prom := clab.Topology.Nodes["prometheus"]
+	require.NotNil(t, prom)
+	assert.Equal(t, prometheusImage, prom.Image)
+	assert.Equal(t, "10.0.0.2", prom.MgmtIPv4)
+	assert.Equal(t, "fd00:f00d:cafe::2", prom.MgmtIPv6)
+	assert.Equal(t, []string{"monitoring/prometheus:/etc/prometheus:ro"}, prom.Binds)
+	graf := clab.Topology.Nodes["grafana"]
+	require.NotNil(t, graf)
+	assert.Equal(t, "10.0.0.3", graf.MgmtIPv4)
+
+	raw, err = os.ReadFile(filepath.Join(dir.Monitoring(), "prometheus/prometheus.yml"))
+	require.NoError(t, err)
+	var cfg prometheusConfigFile
+	require.NoError(t, yaml.Unmarshal(raw, &cfg))
+	assert.Equal(t, []string{"scion-alerts.yml"}, cfg.RuleFiles)
+	target := func(addr, node string) staticConfig {
+		return staticConfig{Targets: []string{addr}, Labels: map[string]string{"instance": node}}
+	}
+	assert.Equal(t, []scrapeConfig{
+		{JobName: "BR", StaticConfigs: []staticConfig{
+			target("10.0.1.2:30442", "1-ff00_0_110-host-1"),
+			target("[fd00:f00d:cafe::202]:30442", "1-ff00_0_111-host-1"),
+		}},
+		{JobName: "CS", StaticConfigs: []staticConfig{
+			target("10.0.1.2:30452", "1-ff00_0_110-host-1"),
+			target("[fd00:f00d:cafe::202]:30452", "1-ff00_0_111-host-1"),
+		}},
+		{JobName: "SD", StaticConfigs: []staticConfig{
+			target("10.0.1.2:30455", "1-ff00_0_110-host-1"),
+			target("[fd00:f00d:cafe::202]:30455", "1-ff00_0_111-host-1"),
+		}},
+	}, cfg.ScrapeConfigs)
+
+	raw, err = os.ReadFile(filepath.Join(dir.Monitoring(),
+		"grafana/provisioning/datasources/prometheus.yml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "url: http://10.0.0.2:9090")
+	for _, f := range []string{
+		"prometheus/scion-alerts.yml",
+		"grafana/provisioning/dashboards/scion.yml",
+		"grafana/dashboards/scion-router.json",
+		"grafana/dashboards/scion-control.json",
+		"grafana/dashboards/scion-gateway.json",
+	} {
+		assert.FileExists(t, filepath.Join(dir.Monitoring(), f))
+	}
+}
+
+func TestGenerateMonitoringNeedsIPv4(t *testing.T) {
+	t.Parallel()
+	n := hydrateTopo(t, `
+ASes:
+  "1-ff00:0:110": {core: true, voting: true, authoritative: true, issuing: true}
+`)
+	err := Generate(n, out.New(t.TempDir(), false),
+		Options{LabName: "mon", Monitoring: true}, io.Discard)
+	assert.Error(t, err)
 }

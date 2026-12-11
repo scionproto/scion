@@ -105,6 +105,7 @@ func renderRouter(r *clabconfig.Router) (ServiceFile, error) {
 	cfg := routerconfig.Config{
 		General: env.General{ID: r.ID, ConfigDir: configDir},
 		Logging: consoleLog(),
+		Metrics: env.Metrics{Prometheus: addrString(r.MetricsAddr)},
 		API:     mgmtapi.Config{Addr: addrString(r.APIAddr)},
 	}
 	return marshal(r.ID+".toml", binRouter, cfg)
@@ -118,6 +119,7 @@ func renderControl(c *clabconfig.Control) (ServiceFile, error) {
 	cfg := controlconfig.Config{
 		General:  env.General{ID: c.ID, ConfigDir: configDir},
 		Logging:  consoleLog(),
+		Metrics:  env.Metrics{Prometheus: addrString(c.MetricsAddr)},
 		API:      mgmtapi.Config{Addr: addrString(c.APIAddr)},
 		TrustDB:  db(c.ID, "trust"),
 		BeaconDB: db(c.ID, "beacon"),
@@ -150,6 +152,7 @@ func renderDaemon(d *clabconfig.Daemon) (ServiceFile, error) {
 	cfg := daemonconfig.Config{
 		General: env.General{ID: d.ID, ConfigDir: configDir},
 		Logging: consoleLog(),
+		Metrics: env.Metrics{Prometheus: addrString(d.MetricsAddr)},
 		API:     mgmtapi.Config{Addr: addrString(d.APIAddr)},
 		TrustDB: db(d.ID, "trust"),
 		PathDB:  db(d.ID, "path"),

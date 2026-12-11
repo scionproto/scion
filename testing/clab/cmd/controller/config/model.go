@@ -58,23 +58,26 @@ type Router struct {
 	ID                string         `json:"id" yaml:"id"`
 	InternalInterface netip.AddrPort `json:"internal_interface" yaml:"internal_interface"`
 	APIAddr           netip.AddrPort `json:"api_addr" yaml:"api_addr"`
+	MetricsAddr       netip.AddrPort `json:"metrics_addr" yaml:"metrics_addr"`
 	SCIONMTU          int            `json:"scion_mtu" yaml:"scion_mtu"`
 }
 
 // Control is the control service element on this host.
 type Control struct {
-	ID      string         `json:"id" yaml:"id"`
-	Address netip.AddrPort `json:"address" yaml:"address"`
-	APIAddr netip.AddrPort `json:"api_addr" yaml:"api_addr"`
+	ID          string         `json:"id" yaml:"id"`
+	Address     netip.AddrPort `json:"address" yaml:"address"`
+	APIAddr     netip.AddrPort `json:"api_addr" yaml:"api_addr"`
+	MetricsAddr netip.AddrPort `json:"metrics_addr" yaml:"metrics_addr"`
 	// Issuing indicates the control service runs the CA (issues certificates).
 	Issuing bool `json:"issuing" yaml:"issuing"`
 }
 
 // Daemon is the SCION daemon (sciond) element on this host.
 type Daemon struct {
-	ID      string         `json:"id" yaml:"id"`
-	Address netip.AddrPort `json:"address" yaml:"address"`
-	APIAddr netip.AddrPort `json:"api_addr" yaml:"api_addr"`
+	ID          string         `json:"id" yaml:"id"`
+	Address     netip.AddrPort `json:"address" yaml:"address"`
+	APIAddr     netip.AddrPort `json:"api_addr" yaml:"api_addr"`
+	MetricsAddr netip.AddrPort `json:"metrics_addr" yaml:"metrics_addr"`
 }
 
 // Neighbor is a neighboring AS reachable over one or more interfaces on this

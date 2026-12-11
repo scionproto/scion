@@ -46,6 +46,7 @@ func HostConfig(a *hydrate.AS, h *hydrate.Host) clabconfig.Config {
 			ID:                br.ID,
 			InternalInterface: br.InternalAddr,
 			APIAddr:           br.APIAddr,
+			MetricsAddr:       br.MetricsAddr,
 			SCIONMTU:          a.MTU,
 		}
 		as.Neighbors = neighbors(br)
@@ -65,17 +66,19 @@ func HostConfig(a *hydrate.AS, h *hydrate.Host) clabconfig.Config {
 	}
 	if h.Control {
 		as.Control = &clabconfig.Control{
-			ID:      a.Control.ID,
-			Address: a.Control.Addr,
-			APIAddr: a.Control.API,
-			Issuing: a.Attrs.Issuing,
+			ID:          a.Control.ID,
+			Address:     a.Control.Addr,
+			APIAddr:     a.Control.API,
+			MetricsAddr: a.Control.Metrics,
+			Issuing:     a.Attrs.Issuing,
 		}
 	}
 	if h.Daemon {
 		as.Daemon = &clabconfig.Daemon{
-			ID:      a.Daemon.ID,
-			Address: a.Daemon.Addr,
-			APIAddr: a.Daemon.API,
+			ID:          a.Daemon.ID,
+			Address:     a.Daemon.Addr,
+			APIAddr:     a.Daemon.API,
+			MetricsAddr: a.Daemon.Metrics,
 		}
 	}
 	return clabconfig.Config{
