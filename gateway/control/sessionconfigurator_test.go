@@ -1078,6 +1078,63 @@ func TestDiffSessionPoliciesOrder(t *testing.T) {
 	assert.True(t, control.DiffSessionPolicies(a, control.SessionPolicies{voice}))
 }
 
+func TestBuildSessionConfigsNamedPathPolicy(t *testing.T) {
+	p, _, err := control.ParseTrafficPolicy([]byte(`{
+		"PathPolicies": {"avoid-140": {"options": [
+			{"weight": 1, "policy": {"acl": ["- 1-ff00:0:140", "+"]}},
+			{"policy": {}}
+		]}},
+		"ASes": {"1-ff00:0:111": {"SessionPolicies": [{"ID": 1, "PathPolicy": "avoid-140"}]}}
+	}`))
+	require.NoError(t, err)
+
+	withInterface := control.RemoteGateway{Gateway: control.Gateway{
+		Control:    mustParseUDPAddr(t, "10.0.0.1:30256"),
+		Interfaces: []uint64{5},
+	}}
+	anyInterface := control.RemoteGateway{Gateway: control.Gateway{
+		Control: mustParseUDPAddr(t, "10.0.0.2:30256"),
+	}}
+	cfgs, err := control.BuildSessionConfigs(p,
+		remoteGateways(ia111, []control.RemoteGateway{withInterface, anyInterface}))
+	require.NoError(t, err)
+	require.Len(t, cfgs, 2)
+
+	local := addr.MustParseIA("1-ff00:0:120")
+	via130 := path.Path{Meta: snet.PathMetadata{Interfaces: []snet.PathInterface{
+		{IA: local, ID: 1},
+		{IA: addr.MustParseIA("1-ff00:0:130"), ID: 2},
+		{IA: addr.MustParseIA("1-ff00:0:130"), ID: 3},
+		{IA: ia111, ID: 6},
+	}}}
+	via140 := path.Path{Meta: snet.PathMetadata{Interfaces: []snet.PathInterface{
+		{IA: local, ID: 1},
+		{IA: addr.MustParseIA("1-ff00:0:140"), ID: 2},
+		{IA: addr.MustParseIA("1-ff00:0:140"), ID: 3},
+		{IA: ia111, ID: 5},
+	}}}
+	paths := []snet.Path{via130, via140}
+	assert.Empty(t, cfgs[0].PathPolicy.Filter(paths))
+	assert.Equal(t, []snet.Path{via130}, cfgs[1].PathPolicy.Filter(paths))
+}
+
+func TestDiffSessionPoliciesPathPolicy(t *testing.T) {
+	parse := func(base string) control.SessionPolicies {
+		t.Helper()
+		p, _, err := control.ParseTrafficPolicy([]byte(`{
+			"PathPolicies": {"p": {"extends": ["base"]}, "base": ` + base + `},
+			"ASes": {"1-ff00:0:111": {"SessionPolicies": [{"ID": 1, "PathPolicy": "p"}]}}}`))
+		require.NoError(t, err)
+		return p
+	}
+	const avoid140 = `{"acl": ["- 1-ff00:0:140", "+"]}`
+	a := parse(avoid140)
+	b := parse(avoid140)
+	require.NotSame(t, a[0].PathPolicy, b[0].PathPolicy)
+	assert.False(t, control.DiffSessionPolicies(a, b))
+	assert.True(t, control.DiffSessionPolicies(a, parse(`{"acl": ["- 1-ff00:0:130", "+"]}`)))
+}
+
 func remoteGateways(ia addr.IA, gateways []control.RemoteGateway) control.RemoteGateways {
 	return control.RemoteGateways{Gateways: map[addr.IA][]control.RemoteGateway{ia: gateways}}
 }

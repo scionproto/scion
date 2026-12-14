@@ -34,6 +34,7 @@ import (
 	"github.com/scionproto/scion/pkg/log"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/private/xtest"
+	"github.com/scionproto/scion/private/path/pathpol"
 )
 
 func TestTrafficPolicyParserParse(t *testing.T) {
@@ -329,7 +330,7 @@ func TestSessionPolicyCopy(t *testing.T) {
 		Name:           "voice",
 		TrafficMatcher: mustCond(t, "dscp=0x2e"),
 		PerfPolicy:     control.DefaultPerfPolicy,
-		PathPolicy:     control.DefaultPathPolicy,
+		PathPolicy:     &pathpol.Policy{},
 		PathCount:      2,
 		Prefixes:       xtest.MustParseCIDRs(t, "10.1.0.0/16"),
 	}
@@ -342,6 +343,7 @@ func TestSessionPolicyCopy(t *testing.T) {
 	assert.Equal(t, sp, cp)
 	assert.NotSame(t, sp.Prefixes[0], cp.Prefixes[0])
 	assert.Same(t, sp.TrafficMatcher, cp.TrafficMatcher)
+	assert.Same(t, sp.PathPolicy, cp.PathPolicy)
 }
 
 func TestSessionPolicyCopyMatcherWithoutText(t *testing.T) {

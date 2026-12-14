@@ -1,5 +1,5 @@
 // Copyright 2020 Anapaya Systems
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -54,23 +54,37 @@ func (f *FilteringPathSelector) Select(selectables []Selectable, current Fingerp
 		IsRevoked   bool
 	}
 
+	alive := make([]bool, len(selectables))
+	var alivePaths []snet.Path
+	for i, selectable := range selectables {
+		alive[i] = selectable.State().IsAlive
+		if alive[i] {
+			alivePaths = append(alivePaths, selectable.Path())
+		}
+	}
+	accepted := acceptedFingerprints(f.PathPolicy, alivePaths)
+
 	// Sort out the paths allowed by the path policy.
 	var allowed []Allowed
 	var dead []snet.Path
 	var rejected []snet.Path
-	for _, selectable := range selectables {
+	for i, selectable := range selectables {
 		path := selectable.Path()
-		if !isPathAllowed(f.PathPolicy, path) {
+		fingerprint := path.Metadata().Fingerprint()
+		var isAllowed bool
+		if alive[i] {
+			_, isAllowed = accepted[fingerprint]
+		} else {
+			isAllowed = isPathAllowed(f.PathPolicy, path)
+		}
+		if !isAllowed {
 			rejected = append(rejected, path)
 			continue
 		}
-
-		state := selectable.State()
-		if !state.IsAlive {
+		if !alive[i] {
 			dead = append(dead, path)
 			continue
 		}
-		fingerprint := path.Metadata().Fingerprint()
 		_, isCurrent := current[fingerprint]
 		allowed = append(allowed, Allowed{
 			Path:        path,
@@ -79,7 +93,7 @@ func (f *FilteringPathSelector) Select(selectables []Selectable, current Fingerp
 			IsRevoked:   f.RevocationStore.IsRevoked(path),
 		})
 	}
-	// Sort the allowed paths according the the perf policy.
+	// Sort the allowed paths according the perf policy.
 	sort.SliceStable(allowed, func(i, j int) bool {
 		// If some of the paths are alive (probes are passing through), yet still revoked
 		// prefer the non-revoked paths as the revoked ones may be flaky.
@@ -137,6 +151,19 @@ func (f *FilteringPathSelector) Select(selectables []Selectable, current Fingerp
 		PathsDead:     len(dead),
 		PathsRejected: len(rejected),
 	}
+}
+
+// acceptedFingerprints returns the fingerprints of the paths
+// that the policy accepts.
+func acceptedFingerprints(policy PathPolicy, paths []snet.Path) FingerprintSet {
+	if policy != nil {
+		paths = policy.Filter(paths)
+	}
+	result := make(FingerprintSet, len(paths))
+	for _, path := range paths {
+		result[path.Metadata().Fingerprint()] = struct{}{}
+	}
+	return result
 }
 
 // isPathAllowed returns true is path is allowed by the policy.
