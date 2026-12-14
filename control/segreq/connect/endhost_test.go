@@ -27,6 +27,7 @@ import (
 	"github.com/scionproto/scion/control/segreq"
 	segreqconnect "github.com/scionproto/scion/control/segreq/connect"
 	"github.com/scionproto/scion/pkg/addr"
+	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/proto/endhost"
 	"github.com/scionproto/scion/private/trust"
 	"github.com/scionproto/scion/private/trust/mock_trust"
@@ -101,5 +102,15 @@ func TestListSegmentsBackendErrors(t *testing.T) {
 	t.Run("backend error", func(t *testing.T) {
 		_, err := server(t, errors.New("db failed")).ListSegments(context.Background(), req)
 		assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err))
+	})
+
+	t.Run("unknown ISD returns empty response", func(t *testing.T) {
+		inspectErr := serrors.Wrap("inspecting", trust.ErrTRCNotFound)
+		rep, err := server(t, inspectErr).ListSegments(context.Background(), req)
+		require.NoError(t, err)
+		assert.Empty(t, rep.Msg.UpSegments)
+		assert.Empty(t, rep.Msg.CoreSegments)
+		assert.Empty(t, rep.Msg.DownSegments)
+		assert.Empty(t, rep.Msg.NextPageToken)
 	})
 }

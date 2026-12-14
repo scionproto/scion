@@ -137,6 +137,12 @@ of the individual fields below.
          }
          # ...
       },
+      "endhost_api": {
+         <endhost-api-id>: {
+            "url": "https://<ip|hostname>:<port>[/<path-prefix>]"
+         }
+         # ...
+      },
    }
 
 .. code-block:: yaml
@@ -337,6 +343,37 @@ of the individual fields below.
    .. option:: addr = <ip|hostname>:<port>, required
 
       See ``control_service.addr``, above.
+
+.. option:: endhost_api
+
+   Optional. The endpoints of the :doc:`endhost API </dev/design/endhost-api>`, through which end
+   hosts in the local AS look up path segments and underlay information.
+
+   .. option:: <endhost-api-id>
+
+      Identifier of the instance that serves the endhost API at this URL. The component whose
+      identifier matches an entry serves the endhost API; a component without an entry does not.
+
+      .. Hint::
+
+         The endhost API is currently implemented by the control service: an entry whose
+         identifier matches the :option:`general.id <control-conf-toml general.id>` of a control
+         service instance makes that instance serve the endhost API.
+         Other components, for example a dedicated endhost API server, could implement it as well.
+
+   .. option:: url = https://<ip|hostname>:<port>[/<path-prefix>], required
+
+      The URL of the endhost API, consisting of scheme, host, port, and an optional path prefix,
+      for example ``https://192.0.2.1:31022`` or ``https://[2001:db8::1]:31022/scion``.
+      End hosts build request URLs by appending the API's procedure paths to this URL.
+
+      * The scheme must be ``https``; the endhost API is only served over TLS.
+        The control service uses its AS certificate as the TLS server certificate.
+        Other implementations may use a different certificate.
+      * The serving instance listens on the TCP address given by host and port.
+        The host must resolve to a local address.
+      * If a path prefix is given, the API is served under that prefix; requests outside of it
+        are answered with ``404 Not Found``.
 
 .. _common-conf-duration:
 

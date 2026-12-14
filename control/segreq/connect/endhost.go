@@ -170,8 +170,20 @@ func (p pathSource) Paths(ctx context.Context) (segreq.SortedPaths, error) {
 	})
 }
 
-// combine looks up the segments to dst and combines them into paths.
+// combine looks up the segments to dst and combines them into paths. If no TRC
+// of an ISD that the lookup needs is known, for example because the ISD of dst
+// does not exist, there are no paths.
 func (p pathSource) combine(ctx context.Context) ([]segreq.CombinedPath, error) {
+	paths, err := p.lookupAndCombine(ctx)
+	if errors.Is(err, trust.ErrTRCNotFound) {
+		log.FromCtx(ctx).Debug("No TRC for path lookup, returning no paths",
+			"dst", p.dst, "err", err)
+		return nil, nil
+	}
+	return paths, err
+}
+
+func (p pathSource) lookupAndCombine(ctx context.Context) ([]segreq.CombinedPath, error) {
 	s, dst := p.server, p.dst
 	splitter := segreq.NewSplitter(s.LocalIA, s.IsCore, s.Inspector, s.PathDB)
 	reqs, err := splitter.Split(ctx, dst)

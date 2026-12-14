@@ -395,6 +395,11 @@ The :program:`control` service reads the ``control_service`` section of the :ref
 The entry referring to its own :option:`general.id <control-conf-toml general.id>`
 define the addresses that :program:`control` will listen on.
 
+If the ``endhost_api`` section has an entry for its own
+:option:`general.id <control-conf-toml general.id>`, :program:`control` also serves the
+:doc:`endhost API </dev/design/endhost-api>` at the URL given there.
+See :option:`endhost_api <topology-json endhost_api>`.
+
 The interface definitions in the ``border_router`` entries define the inter-AS links.
 These entries define the beacons that :program:`control` will originate and propagate.
 

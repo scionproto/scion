@@ -30,6 +30,10 @@ import (
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
 )
 
+// ErrTRCNotFound indicates that no TRC of the requested ISD is in the DB, for
+// example because the ISD does not exist.
+var ErrTRCNotFound = serrors.New("TRC not found")
+
 // DBInspector gives insight about primary ASes of a given ISD based on the TRC
 // that is stored in the DB.
 type DBInspector struct {
@@ -81,7 +85,7 @@ func (i DBInspector) trcAttrs(ctx context.Context, isd addr.ISD) (map[addr.IA]At
 		return nil, serrors.Wrap("failed to load TRC from DB", err)
 	}
 	if sTRC.IsZero() {
-		return nil, serrors.New("TRC not found")
+		return nil, serrors.JoinNoStack(ErrTRCNotFound, nil, "isd", isd)
 	}
 	trc := sTRC.TRC
 	attrs := map[addr.IA]Attribute{}
