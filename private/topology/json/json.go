@@ -88,7 +88,7 @@ type Topology struct {
 }
 
 type EndhostAPIInfo struct {
-	Url string `json:"url"`
+	URL string `json:"url"`
 }
 
 // ServerInfo contains the information for a SCION application running in the local AS.

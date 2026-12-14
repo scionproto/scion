@@ -105,7 +105,7 @@ type (
 	EndhostAPIInfo struct {
 		Name string
 		// Endhost API URL consisting of scheme, host, port, and path prefix if present
-		Url string
+		URL string
 	}
 
 	// IfInfoMap maps interface ids to the interface information.
@@ -365,7 +365,10 @@ func (t *RWTopology) populateServices(raw *jsontopo.Topology) error {
 	if err != nil {
 		return serrors.Wrap("unable to extract hidden segment registration address", err)
 	}
-	t.EndhostAPI = endhostAPIMapFromRaw(raw.EndhostAPI)
+	t.EndhostAPI, err = endhostAPIMapFromRaw(raw.EndhostAPI)
+	if err != nil {
+		return serrors.Wrap("unable to extract endhost API address", err)
+	}
 	return nil
 }
 
@@ -485,7 +488,7 @@ func copyEndhostAPIMap(m map[string]EndhostAPIInfo) map[string]EndhostAPIInfo {
 	for k, v := range m {
 		newM[k] = EndhostAPIInfo{
 			Name: v.Name,
-			Url:  v.Url,
+			URL:  v.URL,
 		}
 	}
 	return newM
@@ -556,15 +559,21 @@ func svcMapFromRaw(ras map[string]*jsontopo.ServerInfo) (IDAddrMap, error) {
 	return svcMap, nil
 }
 
-func endhostAPIMapFromRaw(ras map[string]*jsontopo.EndhostAPIInfo) map[string]EndhostAPIInfo {
+func endhostAPIMapFromRaw(
+	ras map[string]*jsontopo.EndhostAPIInfo,
+) (map[string]EndhostAPIInfo, error) {
+
 	endhostAPI := make(map[string]EndhostAPIInfo)
 	for name, svc := range ras {
+		if svc == nil {
+			return nil, serrors.New("missing endhost API entry", "process_name", name)
+		}
 		endhostAPI[name] = EndhostAPIInfo{
 			Name: name,
-			Url:  svc.Url,
+			URL:  svc.URL,
 		}
 	}
-	return endhostAPI
+	return endhostAPI, nil
 }
 
 func gatewayMapFromRaw(ras map[string]*jsontopo.GatewayInfo) (map[string]GatewayInfo, error) {

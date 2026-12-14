@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,5 +75,56 @@ func TestStoreGetOrCompute(t *testing.T) {
 		c := newCounter(paths)
 		assert.Equal(t, 2, c.get(t, store, coreA).Len())
 		assert.Equal(t, 1, c.calls[coreA])
+	})
+
+	t.Run("caller cancellation does not fail other callers", func(t *testing.T) {
+		store := segreq.NewStore()
+		started := make(chan struct{})
+		release := make(chan struct{})
+		compute := func(ctx context.Context) ([]segreq.CombinedPath, error) {
+			close(started)
+			select {
+			case <-release:
+				return paths, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		firstErr := make(chan error, 1)
+		go func() {
+			_, err := store.GetOrCompute(ctx, coreA, compute)
+			firstErr <- err
+		}()
+		<-started
+
+		second := make(chan segreq.SortedPaths, 1)
+		go func() {
+			p, err := store.GetOrCompute(context.Background(), coreA,
+				func(context.Context) ([]segreq.CombinedPath, error) {
+					t.Error("computation should be shared")
+					return nil, nil
+				})
+			assert.NoError(t, err)
+			second <- p
+		}()
+
+		cancel()
+		select {
+		case err := <-firstErr:
+			assert.ErrorIs(t, err, context.Canceled)
+		case <-time.After(time.Second):
+			t.Fatal("cancelled caller did not return")
+		}
+		// Give the second caller time to join the shared computation.
+		time.Sleep(50 * time.Millisecond)
+		close(release)
+		select {
+		case p := <-second:
+			assert.Equal(t, 2, p.Len())
+		case <-time.After(time.Second):
+			t.Fatal("second caller did not return")
+		}
 	})
 }

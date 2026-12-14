@@ -393,3 +393,26 @@ func MustLoadTopo(t *testing.T, filename string) *RWTopology {
 	require.NoError(t, err, "Error loading config from '%s': %v", filename, err)
 	return topo
 }
+
+func TestEndhostAPINilEntry(t *testing.T) {
+	raw := []byte(`{
+		"isd_as": "1-ff00:0:311",
+		"mtu": 1472,
+		"endhost_api": {"cs1": null}
+	}`)
+	_, err := RWTopologyFromJSONBytes(raw)
+	assert.Error(t, err)
+}
+
+func TestBorderRoutersSorted(t *testing.T) {
+	topo, err := FromJSONFile("testdata/basic.json")
+	require.NoError(t, err)
+	for range 10 {
+		brs, err := topo.BorderRouters()
+		require.NoError(t, err)
+		require.NotEmpty(t, brs)
+		for i := 1; i < len(brs); i++ {
+			assert.Less(t, brs[i-1].Name, brs[i].Name)
+		}
+	}
+}

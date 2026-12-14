@@ -17,6 +17,7 @@ package topology
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"sort"
@@ -202,16 +203,22 @@ func (t *topologyS) Gateways() ([]GatewayInfo, error) {
 	return ret, nil
 }
 
+// EndhostAPI returns a copy of the endhost API entries, keyed by name.
 func (t *topologyS) EndhostAPI() map[string]EndhostAPIInfo {
-	return t.Topology.EndhostAPI
+	return maps.Clone(t.Topology.EndhostAPI)
 }
 
+// BorderRouters returns the border routers sorted by name.
 func (t *topologyS) BorderRouters() ([]BRInfo, error) {
-	ret := []BRInfo{}
-	for _, v := range t.Topology.BR {
-		ret = append(ret, v)
+	keys := make([]string, 0, len(t.Topology.BR))
+	for k := range t.Topology.BR {
+		keys = append(keys, k)
 	}
-
+	sort.Strings(keys)
+	ret := make([]BRInfo, 0, len(keys))
+	for _, k := range keys {
+		ret = append(ret, t.Topology.BR[k])
+	}
 	return ret, nil
 }
 

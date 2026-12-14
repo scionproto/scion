@@ -843,37 +843,42 @@ func realMain(ctx context.Context) error {
 			globalCfg.General.ConfigDir,
 		).GetCertificate,
 	}
-	endhostApiHandler := withEndhostVersionHeaders(libconnect.AttachPeer(connectEndhost))
-	endhostServer := http.Server{
-		Handler:   endhostApiHandler,
-		TLSConfig: endhostTLSConfig,
-	}
-	endhost_api, found := topo.EndhostAPI()[globalCfg.General.ID]
+	endhostAPI, found := topo.EndhostAPI()[globalCfg.General.ID]
 	if found {
+		u, err := url.Parse(endhostAPI.URL)
+		if err != nil {
+			return serrors.Wrap("parsing endhost API URL", err, "url", endhostAPI.URL)
+		}
+		// The endhost API requires TLS.
+		if u.Scheme != "https" {
+			return serrors.New("endhost API URL must use https", "url", endhostAPI.URL)
+		}
+		tcpAddr, err := net.ResolveTCPAddr("tcp", u.Host)
+		if err != nil {
+			return serrors.Wrap("resolving endhost API address", err, "url", endhostAPI.URL)
+		}
+		endhostServer := &http.Server{
+			Handler: withPathPrefix(u.Path,
+				withEndhostVersionHeaders(libconnect.AttachPeer(connectEndhost))),
+			TLSConfig:         endhostTLSConfig,
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+		}
 		g.Go(func() error {
 			defer log.HandlePanic()
-			u, err := url.Parse(endhost_api.Url)
-			if err != nil {
-				return err
-			}
-			// The endhost API requires TLS.
-			if u.Scheme != "https" {
-				return serrors.New("endhost API URL must use https", "url", endhost_api.Url)
-			}
-			addr, err := net.ResolveTCPAddr("tcp", u.Host)
-			if err != nil {
-				return err
-			}
-			tcpListener, err := net.ListenTCP("tcp", addr)
+			tcpListener, err := net.ListenTCP("tcp", tcpAddr)
 			if err != nil {
 				return err
 			}
 			return endhostServer.ServeTLS(tcpListener, "", "")
 		})
+		//nolint:contextcheck // ctx is usually already cancelled during cleanup.
 		cleanup.Add(func() error {
-			cancelCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 			defer cancel()
-			if err := endhostServer.Shutdown(cancelCtx); err != nil && cancelCtx.Err() == nil {
+			if err := endhostServer.Shutdown(ctx); err != nil && ctx.Err() == nil {
 				return err
 			}
 			return nil
@@ -1382,6 +1387,28 @@ func loadMasterSecret(dir string) (keyconf.Master, error) {
 		return keyconf.Master{}, serrors.Wrap("error getting master secret", err)
 	}
 	return masterKey, nil
+}
+
+// withPathPrefix serves next under the URL path prefix, so that clients can
+// build request URLs from the endhost API URL in the topology. The prefix is
+// removed from the request path before next is called. Requests outside the
+// prefix get 404. An empty prefix or "/" serves next at the root.
+func withPathPrefix(prefix string, next http.Handler) http.Handler {
+	prefix = strings.TrimRight(prefix, "/")
+	if prefix == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest, ok := strings.CutPrefix(r.URL.Path, prefix)
+		if !ok || !strings.HasPrefix(rest, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = rest
+		r2.URL.RawPath = ""
+		next.ServeHTTP(w, r2)
+	})
 }
 
 // withEndhostVersionHeaders sets the version headers of the endhost API on all

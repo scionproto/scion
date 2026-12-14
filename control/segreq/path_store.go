@@ -36,6 +36,10 @@ const (
 	// MaxCombinedPaths is the maximum number of combined paths that are kept
 	// per destination. The shortest paths are kept.
 	MaxCombinedPaths = 100_000
+	// ComputeTimeout bounds the shared computation of the paths to one
+	// destination. The computation is independent of the callers' contexts,
+	// so that one caller giving up does not fail the others.
+	ComputeTimeout = 10 * time.Second
 )
 
 // Store caches the SortedPaths from the local AS to destination ASes. The
@@ -58,6 +62,12 @@ func NewStore() *Store {
 // compute, sorts the result, keeps at most MaxCombinedPaths of the shortest
 // paths and caches them. Concurrent calls for the same dst share one call of
 // compute. Errors are not cached.
+//
+// The shared call of compute does not use the context of any one caller: it
+// keeps the values of the first caller's context but not its cancellation,
+// and is bounded by ComputeTimeout instead. A caller whose context is done
+// returns early with the context's error; the computation goes on for the
+// other callers.
 func (s *Store) GetOrCompute(
 	ctx context.Context,
 	dst addr.IA,
@@ -67,12 +77,13 @@ func (s *Store) GetOrCompute(
 	if paths, ok := s.c.Get(dst); ok {
 		return paths, nil
 	}
-	// The shared computation uses the context of the first caller. If that
-	// caller gives up, the other callers get its error and can retry.
-	v, err, _ := s.group.Do(dst.String(), func() (any, error) {
+	computeCtx := context.WithoutCancel(ctx)
+	ch := s.group.DoChan(dst.String(), func() (any, error) {
 		if paths, ok := s.c.Get(dst); ok {
 			return paths, nil
 		}
+		ctx, cancel := context.WithTimeout(computeCtx, ComputeTimeout)
+		defer cancel()
 		paths, err := compute(ctx)
 		if err != nil {
 			return nil, err
@@ -83,8 +94,13 @@ func (s *Store) GetOrCompute(
 		}
 		return sorted, nil
 	})
-	if err != nil {
-		return SortedPaths{}, err
+	select {
+	case <-ctx.Done():
+		return SortedPaths{}, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return SortedPaths{}, r.Err
+		}
+		return r.Val.(SortedPaths), nil
 	}
-	return v.(SortedPaths), nil
 }
