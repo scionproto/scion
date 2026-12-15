@@ -157,7 +157,6 @@ type stats struct {
 	sent map[iface.ID]int
 	recv map[iface.ID]int
 	// firstRecv is the time of the first echo per interface after since.
-	since     time.Time
 	firstRecv map[iface.ID]time.Time
 }
 
