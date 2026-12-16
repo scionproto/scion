@@ -42,9 +42,10 @@ On the disclosure date the same commit is tagged as the patch release.
 
 As soon as we confirm the issue,
 we share it under embargo with the members of our pre-disclosure list.
-Before disclosure they also receive the fix, so that they can prepare their updates.
-The list is for vendors that ship this code in their products
-and for operators that run builds of it in production.
+Before disclosure they also receive the fix and any workarounds,
+so that they can prepare their updates. They may apply workarounds before disclosure
+if doing so doesn't reveal the issue to the public. The list is for vendors that ship
+this code in their products and for operators that run builds of it in production.
 To apply, contact a member of the [TC Implementation][governance] on Slack.
 
 ### Disclosure
@@ -60,6 +61,7 @@ we release as soon as we can.
 
 Advisories get a CVE ID and a CVSS v4.0 score
 and reach Dependabot and [govulncheck][govulncheck] through the GitHub Advisory Database.
+Advisories list workarounds when there are any.
 Bugs that turn out to be security issues after their fix is merged get an advisory too.
 To hear about fixes, watch this repository's releases.
 
