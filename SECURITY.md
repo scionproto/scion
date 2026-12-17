@@ -74,7 +74,7 @@ Such a fix may need a staged rollout to keep old and new ASes compatible.
 
 ## Security team
 
-Reports are handled by at least three members of the [TC Implementation][governance].
+Reports are handled by an internal security team involving staff of the pre-disclosure organizations list.
 
 [report]: https://github.com/scionproto/scion/security/advisories/new
 [slack-vuln-form]: https://slack.com/shortcuts/Ft0CT032MG3V/6c6cdf55f2a856c6069749d02cc97f33
