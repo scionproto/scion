@@ -18,6 +18,7 @@ import (
 	"net"
 
 	"github.com/scionproto/scion/pkg/daemon"
+	"github.com/scionproto/scion/pkg/snet"
 )
 
 // DefaultMaxPaths is the maximum number of paths that are displayed by default.
@@ -44,4 +45,7 @@ type Config struct {
 	// Epic filters paths for which EPIC is not available, and when probing, the
 	// EPIC path type header is used.
 	Epic bool
+	// Underlay, if set, opens the underlay connections for probing, for
+	// example SNAP tunnels. See snet.SCIONNetwork.
+	Underlay snet.UnderlayDialer
 }

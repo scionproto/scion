@@ -128,12 +128,7 @@ type SCIONPacketConn struct {
 
 // sysPacketConn is a wrapper interface around net.PacketConn.
 // It exists so custom types can wrap or customize the standard net.PacketConn methods.
-type sysPacketConn interface {
-	net.PacketConn
-	SyscallConn() (syscall.RawConn, error)
-	SetReadBuffer(bytes int) error
-	SetWriteBuffer(bytes int) error
-}
+type sysPacketConn = UnderlayConn
 
 func (c *SCIONPacketConn) SetReadBuffer(bytes int) error {
 	return c.conn.SetReadBuffer(bytes)

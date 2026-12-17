@@ -148,6 +148,7 @@ func filterUnhealthy(
 		LocalIP:                cfg.LocalIP,
 		SCIONPacketConnMetrics: cfg.SCIONPacketConnMetrics,
 		Topology:               topo,
+		Underlay:               cfg.Underlay,
 	}.GetStatuses(subCtx, nonEmptyPaths, pathprobe.WithEPIC(epic))
 	if err != nil {
 		return nil, serrors.Wrap("probing paths", err)
@@ -311,6 +312,9 @@ type ProbeConfig struct {
 
 	// Metrics injected into Prober.
 	SCIONPacketConnMetrics snet.SCIONPacketConnMetrics
+	// Underlay, if set, opens the underlay connections for probing, for
+	// example SNAP tunnels. See snet.SCIONNetwork.
+	Underlay snet.UnderlayDialer
 }
 
 type options struct {

@@ -60,7 +60,10 @@ type Config struct {
 	Remote  addr.Addr
 	NextHop *net.UDPAddr
 
-	Topology    snet.Topology
+	Topology snet.Topology
+	// Underlay, if set, opens the underlay connection, for example a SNAP
+	// tunnel. See snet.SCIONNetwork.
+	Underlay    snet.UnderlayDialer
 	MTU         uint16
 	PathEntry   snet.Path
 	PayloadSize uint
@@ -106,6 +109,7 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	sn := &snet.SCIONNetwork{
 		SCMPHandler: scmpHandler{replies: replies},
 		Topology:    cfg.Topology,
+		Underlay:    cfg.Underlay,
 	}
 
 	// We need to manufacture a netip.UDPAddr as we're constrained by the sn API.

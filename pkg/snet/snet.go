@@ -40,6 +40,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"syscall"
 
 	"github.com/scionproto/scion/pkg/addr"
 	"github.com/scionproto/scion/pkg/log"
@@ -91,14 +92,70 @@ type SCIONNetwork struct {
 	SCMPHandler       SCMPHandler
 	PacketConnMetrics SCIONPacketConnMetrics
 	// STUNEnabled indicates whether STUN should be used for NAT traversal.
+	// It has no effect if Underlay is set.
 	STUNEnabled bool
+	// Underlay, if set, opens the underlay connection of each socket instead
+	// of a UDP socket that talks to the routers of the local AS directly, for
+	// example a SNAP tunnel.
+	//
+	// The sockets are then end hosts of the AS that the underlay attaches to,
+	// which need not be the AS of the machine. Paths, the local ISD-AS and
+	// Topology must be those of that AS: the border routers there reject paths
+	// that start in another AS.
+	Underlay UnderlayDialer
+}
+
+// UnderlayConn is the connection on which a SCION socket sends and receives
+// serialized SCION packets.
+type UnderlayConn interface {
+	net.PacketConn
+	SyscallConn() (syscall.RawConn, error)
+	SetReadBuffer(bytes int) error
+	SetWriteBuffer(bytes int) error
+}
+
+// UnderlayDialer opens the underlay connections of SCION sockets.
+//
+// An underlay attaches the sockets to one AS, the AS of the underlay: the
+// packets that they send enter the data plane of that AS, and the packets for
+// their host address in that AS reach them. The AS need not be the one of
+// the machine, for example with a tunnel to a SNAP in another AS. Paths used
+// on the sockets must start in the AS of the underlay. See
+// SCIONNetwork.Underlay.
+type UnderlayDialer interface {
+	// DialUnderlay opens the underlay connection for a SCION socket that
+	// listens on local. local may be nil or have an unspecified IP or a zero
+	// port. The LocalAddr of the returned connection is the SCION host
+	// address and port of the socket in the AS of the underlay; packets sent
+	// on it must use that address as their source. As with a UDP socket, an
+	// IPv4 address must be in its 4-byte form: the 16-byte form (as from
+	// net.ParseIP) becomes the IPv6 address ::ffff:a.b.c.d when converted to
+	// a netip.Addr, and would be sent as an IPv6 source address.
+	//
+	// WriteTo on the connection receives the underlay next hop of the path,
+	// that is, the address of a border router of the AS of the underlay. An
+	// underlay that chooses the border router itself, such as a tunnel, may
+	// ignore it.
+	DialUnderlay(ctx context.Context, local *net.UDPAddr) (UnderlayConn, error)
 }
 
 // OpenRaw returns a PacketConn which listens on the specified address.
-// Nil or unspecified addresses are not supported.
+// Nil or unspecified addresses are not supported, unless Underlay is set.
 // If the address port is 0 a valid and free SCION/UDP port is automatically chosen.
 // Otherwise, the specified port must be a valid SCION/UDP port.
 func (n *SCIONNetwork) OpenRaw(ctx context.Context, addr *net.UDPAddr) (PacketConn, error) {
+	if n.Underlay != nil {
+		conn, err := n.Underlay.DialUnderlay(ctx, addr)
+		if err != nil {
+			return nil, serrors.Wrap("opening underlay connection", err)
+		}
+		return &SCIONPacketConn{
+			conn:        conn,
+			SCMPHandler: n.SCMPHandler,
+			Metrics:     n.PacketConnMetrics,
+			Topology:    n.Topology,
+		}, nil
+	}
 	var pconn *net.UDPConn
 	var err error
 	if addr == nil || addr.IP.IsUnspecified() {
@@ -158,7 +215,7 @@ func (n *SCIONNetwork) Dial(ctx context.Context, network string, listen *net.UDP
 	}
 	log.FromCtx(ctx).Debug("UDP socket opened on", "addr", packetConn.LocalAddr(), "to", remote)
 
-	if n.STUNEnabled {
+	if n.STUNEnabled && n.Underlay == nil {
 		scionPacketConn, ok := packetConn.(*SCIONPacketConn)
 		if !ok {
 			return nil, serrors.New("expected SCIONPacketConn", "type", common.TypeOf(packetConn))
@@ -177,7 +234,7 @@ func (n *SCIONNetwork) Dial(ctx context.Context, network string, listen *net.UDP
 // Listen opens a Conn. The returned connection's ReadFrom and WriteTo methods
 // can be used to receive and send SCION packets with per-packet addressing.
 // Parameter network must be "udp".
-// Nil or unspecified addresses are not supported.
+// Nil or unspecified addresses are not supported, unless Underlay is set.
 //
 // The context is used for connection setup, it doesn't affect the returned
 // connection.

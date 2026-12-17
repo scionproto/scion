@@ -381,6 +381,7 @@ func Run(ctx context.Context, dst addr.IA, cfg Config) (*Result, error) {
 			LocalIA:  localIA,
 			LocalIP:  cfg.Local,
 			Topology: topo,
+			Underlay: cfg.Underlay,
 		}.GetStatuses(ctx, p, pathprobe.WithEPIC(cfg.Epic))
 		if err != nil {
 			return nil, serrors.Wrap("getting statuses", err)

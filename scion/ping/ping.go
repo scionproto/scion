@@ -83,6 +83,9 @@ type Config struct {
 	// Topology is the helper class to get control-plane information for the
 	// local AS.
 	Topology snet.Topology
+	// Underlay, if set, opens the underlay connection, for example a SNAP
+	// tunnel. See snet.SCIONNetwork.
+	Underlay snet.UnderlayDialer
 
 	// Attempts is the number of pings to send.
 	Attempts uint16
@@ -115,6 +118,7 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	sn := &snet.SCIONNetwork{
 		SCMPHandler: scmpHandler,
 		Topology:    cfg.Topology,
+		Underlay:    cfg.Underlay,
 	}
 	// We need to manufacture a netip.UDPAddr as we're constrained by the sn API.
 	netUdpAddr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(cfg.Local.Host.IP(), 0))
