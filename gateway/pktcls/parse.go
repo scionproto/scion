@@ -219,7 +219,8 @@ func emptyPortRangeError(keyword, min, max string) error {
 }
 
 func (l *classListener) EnterCondCls(ctx *traffic_class.CondClsContext) {
-	l.pushCond(CondClass{TrafficClass: ctx.GetStop().GetText()})
+	name := ctx.GetStop().GetText()[len("cls="):]
+	l.pushCond(CondClass{TrafficClass: name})
 }
 
 func (l *classListener) EnterCondAny(ctx *traffic_class.CondAnyContext) {

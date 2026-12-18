@@ -136,19 +136,19 @@ func parseTrafficPolicy(raw []byte) (SessionPolicies, []trafficPolicyWarning, er
 			"ASes must not be null, omit it for a file without ASes")
 	}
 
-	classes, err := decodeNamedMap[*string](cfg.TrafficClasses, "TrafficClasses")
+	rawClasses, err := decodeNamedMap[*string](cfg.TrafficClasses, "TrafficClasses")
 	if err != nil {
 		return nil, warnings, err
 	}
-	if err := checkTrafficClasses(classes); err != nil {
+	var resolved resolvedMaps
+	if resolved.trafficClasses, err = resolveTrafficClasses(rawClasses); err != nil {
 		return nil, warnings, err
 	}
 	rawPathPolicies, err := decodeNamedMap[json.RawMessage](cfg.PathPolicies, "PathPolicies")
 	if err != nil {
 		return nil, warnings, err
 	}
-	pathPolicies, err := resolvePathPolicies(rawPathPolicies)
-	if err != nil {
+	if resolved.pathPolicies, err = resolvePathPolicies(rawPathPolicies); err != nil {
 		return nil, warnings, err
 	}
 
@@ -169,7 +169,7 @@ func parseTrafficPolicy(raw []byte) (SessionPolicies, []trafficPolicyWarning, er
 	}
 	result := make(SessionPolicies, 0, len(ases))
 	for _, ia := range slices.Sorted(maps.Keys(ases)) {
-		asPolicies, asWarnings, err := parseASEntry(ia, ases[ia], pathPolicies)
+		asPolicies, asWarnings, err := parseASEntry(ia, ases[ia], resolved)
 		warnings = append(warnings, asWarnings...)
 		if err != nil {
 			return nil, warnings, err
@@ -294,7 +294,7 @@ func decodeASes(values []json.RawMessage,
 }
 
 func parseASEntry(ia addr.IA, raw json.RawMessage,
-	pathPolicies map[string]*pathpol.Policy) (SessionPolicies, []trafficPolicyWarning, error) {
+	resolved resolvedMaps) (SessionPolicies, []trafficPolicyWarning, error) {
 
 	var warnings []trafficPolicyWarning
 	if ia.IsWildcard() {
@@ -346,8 +346,7 @@ func parseASEntry(ia addr.IA, raw json.RawMessage,
 		}
 		return SessionPolicies{sp}, warnings, nil
 	}
-	result, err := parseSessionPolicies(ia, keys, entry.SessionPolicies, prefixes,
-		pathPolicies)
+	result, err := parseSessionPolicies(ia, keys, entry.SessionPolicies, prefixes, resolved)
 	if err != nil {
 		return nil, warnings, err
 	}
@@ -356,7 +355,7 @@ func parseASEntry(ia addr.IA, raw json.RawMessage,
 }
 
 func parseSessionPolicies(ia addr.IA, entryKeys []string, raw json.RawMessage,
-	prefixes []*net.IPNet, pathPolicies map[string]*pathpol.Policy) (SessionPolicies, error) {
+	prefixes []*net.IPNet, resolved resolvedMaps) (SessionPolicies, error) {
 
 	if isNull(raw) {
 		return nil, serrors.New(
@@ -390,7 +389,7 @@ func parseSessionPolicies(ia addr.IA, entryKeys []string, raw json.RawMessage,
 				"isd_as", ia, "index", i, "id", id)
 		}
 		seen[id] = struct{}{}
-		sp, err := buildSessionPolicy(ia, prefixes, s, pathPolicies)
+		sp, err := buildSessionPolicy(ia, prefixes, s, resolved)
 		if err != nil {
 			return nil, serrors.Wrap("parsing session policy", err,
 				"isd_as", ia, "index", i, "id", id)
@@ -501,18 +500,19 @@ func decodeSessionPolicy(raw json.RawMessage) (sessionPolicyJSON, error) {
 
 // buildSessionPolicy creates the session policy for ia from s. The caller validates s.ID.
 func buildSessionPolicy(ia addr.IA, prefixes []*net.IPNet, s sessionPolicyJSON,
-	pathPolicies map[string]*pathpol.Policy) (SessionPolicy, error) {
+	resolved resolvedMaps) (SessionPolicy, error) {
 
 	var err error
 	var matcher pktcls.Cond = pktcls.CondTrue
 	if s.TrafficClass != nil {
-		if matcher, err = parseTrafficMatcher(*s.TrafficClass); err != nil {
+		matcher, err = parseTrafficMatcher(*s.TrafficClass, resolved.trafficClasses)
+		if err != nil {
 			return SessionPolicy{}, err
 		}
 	}
 	var pathPolicy policies.PathPolicy = DefaultPathPolicy
 	if s.PathPolicy != nil {
-		if pathPolicy, err = lookupPathPolicy(*s.PathPolicy, pathPolicies); err != nil {
+		if pathPolicy, err = lookupPathPolicy(*s.PathPolicy, resolved.pathPolicies); err != nil {
 			return SessionPolicy{}, err
 		}
 	}
@@ -542,35 +542,27 @@ func buildSessionPolicy(ia addr.IA, prefixes []*net.IPNet, s sessionPolicyJSON,
 	}, nil
 }
 
-func parseTrafficMatcher(class string) (pktcls.Cond, error) {
+// parseTrafficMatcher parses the TrafficClass of a session policy. The result contains no class
+// reference.
+func parseTrafficMatcher(class string, classes trafficClasses) (pktcls.Cond, error) {
+	cond, err := parseClass(class)
+	if err != nil {
+		return nil, err
+	}
+	expanded, err := classes.expand(cond)
+	if err != nil {
+		return nil, serrors.Wrap("parsing TrafficClass", err, "class", class)
+	}
+	return expanded.cond, nil
+}
+
+// parseClass parses the text of a traffic class. The result can contain class references.
+func parseClass(class string) (pktcls.Cond, error) {
 	cond, err := pktcls.BuildClassTree(class)
 	if err != nil {
 		return nil, serrors.Wrap("parsing TrafficClass", err, "class", class)
 	}
-	// CondClass.Eval always returns false, so a class reference silently matches the wrong
-	// packets.
-	// TODO: remove this gate as part of https://github.com/scionproto/scion/issues/4971
-	if hasClassRef(cond) {
-		return nil, serrors.New("class references (cls=) are not supported yet",
-			"class", class)
-	}
 	return cond, nil
-}
-
-// hasClassRef reports whether c contains a class reference. BuildClassTree gives the conditions
-// of the switch cases as values, not as pointers.
-func hasClassRef(c pktcls.Cond) bool {
-	switch c := c.(type) {
-	case pktcls.CondClass:
-		return true
-	case pktcls.CondAnyOf:
-		return slices.ContainsFunc(c, hasClassRef)
-	case pktcls.CondAllOf:
-		return slices.ContainsFunc(c, hasClassRef)
-	case pktcls.CondNot:
-		return hasClassRef(c.Operand)
-	}
-	return false
 }
 
 func lookupPathPolicy(name string,
@@ -719,24 +711,112 @@ func duplicateKeys(keys []string, equal func(a, b string) bool) []string {
 
 var trafficClassName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]*$`)
 
-func checkTrafficClasses(classes map[string]*string) error {
-	for _, name := range slices.Sorted(maps.Keys(classes)) {
-		class := classes[name]
+// maxTrafficClassLength limits the text of a traffic class after the parser replaces its class
+// references. A class can refer to the same class more than once, so the text can grow
+// exponentially with the depth of nested references.
+const maxTrafficClassLength = 1 << 16
+
+// resolvedMaps holds the TrafficClasses and PathPolicies maps of the file in their resolved form.
+type resolvedMaps struct {
+	trafficClasses trafficClasses
+	pathPolicies   map[string]*pathpol.Policy
+}
+
+// trafficClasses maps the name of a traffic class to the class.
+type trafficClasses map[string]expandedClass
+
+// expandedClass is a traffic class without class references.
+type expandedClass struct {
+	cond pktcls.Cond
+	// length is the length of cond.String().
+	length int
+}
+
+// expand replaces each class reference in c with the class of the same name in tc.
+func (tc trafficClasses) expand(c pktcls.Cond) (expandedClass, error) {
+	// The text of the result contains the full text of each class that c refers to. The sum
+	// of their lengths is a lower bound for the length of the result. When the sum is too long,
+	// expand stops before the call to cond.String() below creates a text that can be very large.
+	refLength := 0
+	cond, err := pktcls.ReplaceClassRefs(c, func(name string) (pktcls.Cond, error) {
+		class, ok := tc[name]
+		if !ok {
+			return nil, serrors.New("class reference to an unknown traffic class", "cls", name)
+		}
+		refLength += class.length
+		if refLength > maxTrafficClassLength {
+			return nil, classTooLongError()
+		}
+		return class.cond, nil
+	})
+	if err != nil {
+		return expandedClass{}, err
+	}
+	length := len(cond.String())
+	if length > maxTrafficClassLength {
+		return expandedClass{}, classTooLongError()
+	}
+	return expandedClass{cond: cond, length: length}, nil
+}
+
+func classTooLongError() error {
+	return serrors.New("traffic class is too long after the replacement of its class references",
+		"max_length", maxTrafficClassLength)
+}
+
+// resolveTrafficClasses parses the TrafficClasses map, and it replaces each class reference in
+// the classes.
+func resolveTrafficClasses(raw map[string]*string) (trafficClasses, error) {
+	names := slices.Sorted(maps.Keys(raw))
+	parsed := make(map[string]pktcls.Cond, len(names))
+	for _, name := range names {
+		class := raw[name]
 		if !trafficClassName.MatchString(name) {
-			return serrors.New("invalid traffic class name",
+			return nil, serrors.New("invalid traffic class name",
 				"traffic_class", name, "pattern", trafficClassName.String())
 		}
 		if class == nil {
-			return serrors.New("traffic class must not be null", "traffic_class", name)
+			return nil, serrors.New("traffic class must not be null", "traffic_class", name)
 		}
 		if *class == "" {
-			return serrors.New("traffic class must not be empty", "traffic_class", name)
+			return nil, serrors.New("traffic class must not be empty", "traffic_class", name)
 		}
-		if _, err := parseTrafficMatcher(*class); err != nil {
-			return serrors.Wrap("parsing traffic class", err, "traffic_class", name)
+		cond, err := parseClass(*class)
+		if err != nil {
+			return nil, serrors.Wrap("parsing traffic class", err, "traffic_class", name)
 		}
+		parsed[name] = cond
 	}
-	return nil
+	order, cycle := dependencyOrder(names, func(name string) []string {
+		return classRefs(parsed[name])
+	})
+	if cycle != nil {
+		return nil, serrors.New("traffic class refers to itself",
+			"cycle", strings.Join(cycle, " -> "))
+	}
+	// Each class comes after the classes that it refers to. expand finds each reference
+	// to a known name in result.
+	result := make(trafficClasses, len(names))
+	for _, name := range order {
+		class, err := result.expand(parsed[name])
+		if err != nil {
+			return nil, serrors.Wrap("parsing traffic class", err, "traffic_class", name)
+		}
+		result[name] = class
+	}
+	return result, nil
+}
+
+// classRefs returns the names of the class references in c, in text order.
+func classRefs(c pktcls.Cond) []string {
+	var names []string
+	// The lookup never returns an error and keeps each reference. Thus, the function uses only
+	// names.
+	_, _ = pktcls.ReplaceClassRefs(c, func(name string) (pktcls.Cond, error) {
+		names = append(names, name)
+		return pktcls.CondClass{TrafficClass: name}, nil
+	})
+	return names
 }
 
 func resolvePathPolicies(raw map[string]json.RawMessage) (map[string]*pathpol.Policy, error) {
@@ -757,9 +837,12 @@ func resolvePathPolicies(raw map[string]json.RawMessage) (map[string]*pathpol.Po
 		all = append(all, pol)
 	}
 	// pathpol.PolicyFromExtPolicy recurses without limit on a cycle.
-	order, err := extendsOrder(ext, names)
-	if err != nil {
-		return nil, err
+	order, cycle := dependencyOrder(names, func(name string) []string {
+		return ext[name].Extends
+	})
+	if cycle != nil {
+		return nil, serrors.New("path policy extends itself",
+			"cycle", strings.Join(cycle, " -> "))
 	}
 	result := make(map[string]*pathpol.Policy, len(names))
 	for _, name := range order {
@@ -946,31 +1029,39 @@ func sortOptions(pol *pathpol.Policy) {
 	}
 }
 
-func extendsOrder(ext pathpol.PolicyMap, names []string) ([]string, error) {
+// dependencyOrder returns names in topological order. It ignores a dependency that is not in names.
+// For a cycle, it returns no order. It then returns the path of the depth-first walk to the name
+// that the walk finds again, for example a -> b -> c -> b. The walk starts at each name in the
+// order of names.
+func dependencyOrder(names []string,
+	deps func(name string) []string) (order []string, cycle []string) {
+
 	const (
 		visiting = iota + 1
 		done
 	)
-	state := make(map[string]int, len(ext))
-	order := make([]string, 0, len(names))
-	var visit func(name string, chain []string) error
-	visit = func(name string, chain []string) error {
+	known := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		known[name] = struct{}{}
+	}
+	state := make(map[string]int, len(names))
+	order = make([]string, 0, len(names))
+	var visit func(name string, chain []string) []string
+	visit = func(name string, chain []string) []string {
 		chain = append(chain, name)
 		switch state[name] {
 		case done:
 			return nil
 		case visiting:
-			return serrors.New("path policy extends itself",
-				"cycle", strings.Join(chain, " -> "))
+			return chain
 		}
-		pol, ok := ext[name]
-		if !ok {
+		if _, ok := known[name]; !ok {
 			return nil
 		}
 		state[name] = visiting
-		for _, parent := range pol.Extends {
-			if err := visit(parent, chain); err != nil {
-				return err
+		for _, dep := range deps(name) {
+			if cycle := visit(dep, chain); cycle != nil {
+				return cycle
 			}
 		}
 		state[name] = done
@@ -978,8 +1069,8 @@ func extendsOrder(ext pathpol.PolicyMap, names []string) ([]string, error) {
 		return nil
 	}
 	for _, name := range names {
-		if err := visit(name, nil); err != nil {
-			return nil, err
+		if cycle := visit(name, nil); cycle != nil {
+			return nil, cycle
 		}
 	}
 	return order, nil

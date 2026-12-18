@@ -5,6 +5,7 @@ go_library(
     name = "go_default_library",
     srcs = [
         "class.go",
+        "classref.go",
         "cond.go",
         "doc.go",
         "error_listener.go",
@@ -30,6 +31,7 @@ go_test(
     name = "go_default_test",
     srcs = [
         "class_test.go",
+        "classref_test.go",
         "cond_test.go",
         "parse_test.go",
     ],

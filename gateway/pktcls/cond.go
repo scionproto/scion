@@ -1,5 +1,6 @@
 // Copyright 2017 ETH Zurich
 // Copyright 2019 ETH Zurich, Anapaya Systems
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -301,11 +302,15 @@ func (c *CondPorts) UnmarshalJSON(b []byte) error {
 
 const typeCondClass = "CondClass"
 
-// CondClass conditions return true if the embedded traffic class returns true
+// CondClass is a reference to a named traffic class. TrafficClass is the name, without the cls=
+// keyword. Before a tree goes to the dataplane, ReplaceClassRefs must replace each reference with
+// the condition that the reference names.
 type CondClass struct {
 	TrafficClass string
 }
 
+// Eval always returns false. The traffic policy parser replaces each class reference, so a
+// call to Eval occurs only because of a bug.
 func (c CondClass) Eval(v gopacket.Layer) bool {
 	return false
 }

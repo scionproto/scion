@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/scionproto/scion/gateway/pktcls"
 )
@@ -119,6 +120,51 @@ func TestTrafficClassValidation(t *testing.T) {
 			Name:  "ANY ALL NOT src dst dscp",
 			Class: "ANY(dscp=0x2,ALL(dst=12.12.12.0/24,dscp=0x2, NOT(src=2.2.2.0/28)))",
 			Valid: true,
+		},
+		{
+			Name:  "protocol name with a digit",
+			Class: "protocol=ICMPv6",
+			Valid: true,
+		},
+		{
+			Name:  "class reference",
+			Class: "cls=voice",
+			Valid: true,
+		},
+		{
+			Name:  "numeric class reference",
+			Class: "cls=3",
+			Valid: false,
+		},
+		{
+			Name:  "class reference without a name",
+			Class: "cls=",
+			Valid: false,
+		},
+		{
+			Name:  "class reference with an underscore first",
+			Class: "cls=_voice",
+			Valid: false,
+		},
+		{
+			Name:  "class reference with a space after the equal sign",
+			Class: "cls= voice",
+			Valid: false,
+		},
+		{
+			Name:  "upper-case class keyword",
+			Class: "CLS=voice",
+			Valid: true,
+		},
+		{
+			Name:  "mixed-case class keyword",
+			Class: "Cls=voice",
+			Valid: false,
+		},
+		{
+			Name:  "numeric class reference with the upper-case keyword",
+			Class: "CLS=3",
+			Valid: false,
 		},
 	}
 
@@ -258,6 +304,55 @@ func TestTrafficClassTree(t *testing.T) {
 			Class: "protocol=udp",
 			Tree:  pktcls.NewCondIPv4(&pktcls.IPv4MatchProtocol{Protocol: uint8(17)}),
 		},
+		{
+			Name:  "protocol name with a digit",
+			Class: "protocol=ICMPv6",
+			Tree:  pktcls.NewCondIPv4(&pktcls.IPv4MatchProtocol{Protocol: uint8(58)}),
+		},
+		{
+			Name:  "protocol name with digits inside",
+			Class: "protocol=IPv6HopByHop",
+			Tree:  pktcls.NewCondIPv4(&pktcls.IPv4MatchProtocol{Protocol: uint8(0)}),
+		},
+		{
+			Name:  "TOS of a hex letter and a digit",
+			Class: "tos=0xa1",
+			Tree:  pktcls.NewCondIPv4(&pktcls.IPv4MatchToS{TOS: uint8(0xa1)}),
+		},
+		{
+			Name:  "class reference with the upper-case keyword",
+			Class: "CLS=Voice",
+			Tree:  pktcls.CondClass{TrafficClass: "Voice"},
+		},
+		{
+			Name:  "class reference to a keyword",
+			Class: "cls=all",
+			Tree:  pktcls.CondClass{TrafficClass: "all"},
+		},
+		{
+			Name:  "class reference to hex letters",
+			Class: "cls=cafe",
+			Tree:  pktcls.CondClass{TrafficClass: "cafe"},
+		},
+		{
+			Name:  "class reference with an underscore",
+			Class: "cls=ef_tagged",
+			Tree:  pktcls.CondClass{TrafficClass: "ef_tagged"},
+		},
+		{
+			Name:  "class reference with a hyphen, a digit and upper case",
+			Class: "cls=to-app-X2",
+			Tree:  pktcls.CondClass{TrafficClass: "to-app-X2"},
+		},
+		{
+			Name:  "class references in combinators",
+			Class: "any(cls=voice, not(cls=dscp), dscp=0x2)",
+			Tree: pktcls.CondAnyOf{
+				pktcls.CondClass{TrafficClass: "voice"},
+				pktcls.CondNot{Operand: pktcls.CondClass{TrafficClass: "dscp"}},
+				pktcls.NewCondIPv4(&pktcls.IPv4MatchDSCP{DSCP: uint8(0x2)}),
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -265,6 +360,47 @@ func TestTrafficClassTree(t *testing.T) {
 			tree, err := pktcls.BuildClassTree(tc.Class)
 			assert.NoError(t, err)
 			assert.Equal(t, tc.Tree, tree)
+		})
+	}
+}
+
+func TestTrafficClassRoundTrip(t *testing.T) {
+	_, network, err := net.ParseCIDR("10.1.0.0/16")
+	require.NoError(t, err)
+	dscp := pktcls.NewCondIPv4(&pktcls.IPv4MatchDSCP{DSCP: 0x2e})
+	testCases := map[string]pktcls.Cond{
+		"any":                 pktcls.CondAnyOf{dscp, pktcls.CondFalse},
+		"all":                 pktcls.CondAllOf{dscp, pktcls.CondTrue},
+		"not":                 pktcls.NewCondNot(dscp),
+		"bool":                pktcls.CondTrue,
+		"source network":      pktcls.NewCondIPv4(&pktcls.IPv4MatchSource{Net: network}),
+		"destination network": pktcls.NewCondIPv4(&pktcls.IPv4MatchDestination{Net: network}),
+		"DSCP":                dscp,
+		"TOS":                 pktcls.NewCondIPv4(&pktcls.IPv4MatchToS{TOS: 0xb8}),
+		"protocol":            pktcls.NewCondIPv4(&pktcls.IPv4MatchProtocol{Protocol: 58}),
+		"source port": pktcls.NewCondPorts(
+			&pktcls.PortMatchSource{MinPort: 80, MaxPort: 80}),
+		"source port range": pktcls.NewCondPorts(
+			&pktcls.PortMatchSource{MinPort: 1000, MaxPort: 2000}),
+		"destination port": pktcls.NewCondPorts(
+			&pktcls.PortMatchDestination{MinPort: 443, MaxPort: 443}),
+		"destination port range": pktcls.NewCondPorts(
+			&pktcls.PortMatchDestination{MinPort: 0, MaxPort: 65535}),
+		"class reference": pktcls.CondClass{TrafficClass: "ef_tagged"},
+
+		"bool false": pktcls.CondFalse,
+		"DSCP zero":  pktcls.NewCondIPv4(&pktcls.IPv4MatchDSCP{DSCP: 0}),
+		"nested combinators": pktcls.CondAllOf{
+			pktcls.NewCondNot(pktcls.CondAnyOf{dscp, pktcls.CondClass{TrafficClass: "all"}}),
+			pktcls.NewCondIPv4(&pktcls.IPv4MatchProtocol{Protocol: 6}),
+		},
+	}
+	for name, cond := range testCases {
+		t.Run(name, func(t *testing.T) {
+			text := cond.String()
+			parsed, err := pktcls.BuildClassTree(text)
+			require.NoError(t, err, "text: %s", text)
+			assert.Equal(t, cond, parsed, "text: %s", text)
 		})
 	}
 }

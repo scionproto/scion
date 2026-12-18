@@ -341,4 +341,12 @@ func TestSessionPolicyCopy(t *testing.T) {
 	cp := sp.Copy()
 	assert.Equal(t, sp, cp)
 	assert.NotSame(t, sp.Prefixes[0], cp.Prefixes[0])
+	assert.Same(t, sp.TrafficMatcher, cp.TrafficMatcher)
+}
+
+func TestSessionPolicyCopyMatcherWithoutText(t *testing.T) {
+	sp := control.SessionPolicy{TrafficMatcher: pktcls.CondAnyOf{}}
+	var cp control.SessionPolicy
+	require.NotPanics(t, func() { cp = sp.Copy() })
+	assert.Equal(t, sp.TrafficMatcher, cp.TrafficMatcher)
 }
