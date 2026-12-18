@@ -9,8 +9,9 @@ Report vulnerabilities through GitHub's [private vulnerability reporting][report
 If you cannot use GitHub, use the [private vulnerability report form][slack-vuln-form]
 on our [Slack workspace][slack].
 
-**DO NOT** use public GitHub issues, pull requests, public Slack or Matrix rooms.
-If you are not sure whether something is a vulnerability, report it privately anyway.
+> [!WARNING]
+> **DO NOT** use public GitHub issues, pull requests, public Slack or Matrix rooms.
+> If you are not sure whether something is a vulnerability, report it privately anyway.
 
 A report should include:
 
