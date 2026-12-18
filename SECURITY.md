@@ -42,7 +42,7 @@ On the disclosure date the same commit is tagged as the patch release.
 
 As soon as we confirm the issue,
 we share it under embargo with the members of our pre-disclosure list.
-Before disclosure they also receive the fix as a patch and any workarounds,
+Before disclosure they also receive the fix as a source-code patch and any workarounds,
 so that they can prepare their updates.
 We don't provide patched builds before disclosure, so members build the patch themselves.
 They may apply workarounds and run patched builds on systems they operate,
