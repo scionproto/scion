@@ -55,7 +55,7 @@ with security patches on request.
 
 The embargo period and the disclosure date are set case by case,
 normally within 90 days of the report.
-On the disclosure date we merge the fix into master, tag a release
+On the disclosure date we merge the fix into `master`, tag a release
 and publish the [advisory][advisories] once its packages are built.
 If a vulnerability becomes public or is exploited before then,
 we release as soon as we can.
