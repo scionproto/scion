@@ -245,6 +245,25 @@ func TestParseTrafficPolicyClassReferences(t *testing.T) {
 	}, matchers)
 }
 
+func TestParseTrafficPolicyPathPolicies(t *testing.T) {
+	p, _, err := control.ParseTrafficPolicy([]byte(`{
+		"PathPolicies": {"no-isd2": {"acl": ["- 2", "+"]}},
+		"ASes": {"1-ff00:0:111": {"SessionPolicies": [
+			{"ID": 1, "PathPolicy": "no-isd2"},
+			{"ID": 2, "PathPolicy": "no-isd2"},
+			{"ID": 3}
+		]}}
+	}`))
+	require.NoError(t, err)
+	require.Len(t, p, 3)
+
+	noISD2, ok := p[0].PathPolicy.(*pathpol.Policy)
+	require.True(t, ok, "type %T", p[0].PathPolicy)
+	assert.Equal(t, "no-isd2", noISD2.Name)
+	assert.Same(t, noISD2, p[1].PathPolicy)
+	assert.Same(t, control.DefaultPathPolicy, p[2].PathPolicy)
+}
+
 func TestParseTrafficPolicyCaseInsensitiveKeys(t *testing.T) {
 	t.Run("legacy entry", func(t *testing.T) {
 		p, warnings, err := control.ParseTrafficPolicy([]byte(
@@ -1195,12 +1214,6 @@ func TestParseTrafficPolicyErrors(t *testing.T) {
 		"negative session PathCount": {
 			Input:       withSessionPolicies(`[{"ID": 1, "PathCount": -1}]`),
 			ErrContains: []string{"PathCount must be 1 or more"},
-		},
-		"named path policy": {
-			Input: `{"PathPolicies": {"p": {"acl": ["+"]}},
-				"ASes": {"1-ff00:0:111": {"Nets": ["10.1.0.0/16"],
-				"SessionPolicies": [{"ID": 1, "PathPolicy": "p"}]}}}`,
-			ErrContains: []string{"named path policies are not supported yet"},
 		},
 		"null path policy": {
 			Input:       `{"PathPolicies": {"p": null}, "ASes": {}}`,

@@ -568,12 +568,11 @@ func parseClass(class string) (pktcls.Cond, error) {
 func lookupPathPolicy(name string,
 	pathPolicies map[string]*pathpol.Policy) (policies.PathPolicy, error) {
 
-	if _, ok := pathPolicies[name]; !ok {
+	pol, ok := pathPolicies[name]
+	if !ok {
 		return nil, serrors.New("unknown PathPolicy", "path_policy", name)
 	}
-	// On each load, SessionPolicy.Copy panics if a JSON round trip of the path policy fails.
-	// TODO: remove this gate as part of https://github.com/scionproto/scion/issues/4972
-	return nil, serrors.New("named path policies are not supported yet", "path_policy", name)
+	return pol, nil
 }
 
 func parsePerfPolicy(name string) (policies.PerfPolicy, error) {
