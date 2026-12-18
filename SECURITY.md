@@ -49,7 +49,7 @@ They may apply workarounds and run patched builds on systems they operate,
 as long as doing so doesn't reveal the issue to the public.
 They must not pass the patch or patched builds on to anyone else before disclosure,
 since diffing a patched build against the last release reveals the issue.
-The list is for vendors that ship this code in their products
+The pre-disclosure list is for vendors that ship this code in their products
 and for operators that run builds of it in production.
 To apply, contact a member of the [TC Implementation][governance] on Slack.
 
