@@ -42,10 +42,15 @@ On the disclosure date the same commit is tagged as the patch release.
 
 As soon as we confirm the issue,
 we share it under embargo with the members of our pre-disclosure list.
-Before disclosure they also receive the fix and any workarounds,
-so that they can prepare their updates. They may apply workarounds before disclosure
-if doing so doesn't reveal the issue to the public. The list is for vendors that ship
-this code in their products and for operators that run builds of it in production.
+Before disclosure they also receive the fix as a patch and any workarounds,
+so that they can prepare their updates.
+We don't provide patched builds before disclosure, so members build the patch themselves.
+They may apply workarounds and run patched builds on systems they operate,
+as long as doing so doesn't reveal the issue to the public.
+They must not pass the patch or patched builds on to anyone else before disclosure,
+since diffing a patched build against the last release reveals the issue.
+The list is for vendors that ship this code in their products
+and for operators that run builds of it in production.
 To apply, contact a member of the [TC Implementation][governance] on Slack.
 
 ### Disclosure
