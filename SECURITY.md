@@ -43,7 +43,7 @@ They must not pass the patch or patched builds on to anyone else before disclosu
 since diffing a patched build against the last release reveals the issue.
 The pre-disclosure list is for vendors that ship this code in their products
 and for operators that run builds of it in production.
-To apply, contact a member of the [TC Implementation][governance] on Slack.
+To apply, contact us at <info@scion.org>.
 
 ### Releases during an embargo
 
@@ -87,5 +87,4 @@ staff of the pre-disclosure organizations list.
 [fork]: https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork
 [advisories]: https://github.com/scionproto/scion/security/advisories
 [govulncheck]: https://go.dev/doc/security/vuln/
-[governance]: https://docs.scion.org/en/latest/dev/contribute.html#governance
 [committees]: https://www.scion.org/association/#committees
