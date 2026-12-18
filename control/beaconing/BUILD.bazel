@@ -25,7 +25,7 @@ go_library(
         "//control/trust:go_default_library",
         "//pkg/addr:go_default_library",
         "//pkg/log:go_default_library",
-        "//pkg/metrics:go_default_library",
+        "//pkg/metrics/v2:go_default_library",
         "//pkg/private/prom:go_default_library",
         "//pkg/private/serrors:go_default_library",
         "//pkg/private/util:go_default_library",
@@ -110,11 +110,11 @@ run_binary(
     name = "topogen_topology_big",
     srcs = [
         ":ifids_topology_big",
-        "//tools:topogen",
+        "//tools:topogen_zipapp",
         "//topology:big",
     ],
     args = [
-        "$(locations //tools:topogen)",
+        "$(location //tools:topogen_zipapp)",
         "$(location //topology:big)",
         "$(location :ifids_topology_big)",
         "$(RULEDIR)/testdata/big",

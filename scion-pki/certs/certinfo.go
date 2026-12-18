@@ -231,9 +231,15 @@ func printSubjectInformation(subj *pkix.Name, pkAlgo x509.PublicKeyAlgorithm, pk
 	case x509.ECDSA:
 		buf.WriteString("ECDSA\n")
 		if ecdsaKey, ok := pk.(*ecdsa.PublicKey); ok {
+			point, err := ecdsaKey.Bytes()
+			if err != nil {
+				return fmt.Errorf("certinfo: encoding ECDSA public key: %w", err)
+			}
+			// Uncompressed point: 0x04 || X || Y.
+			size := (len(point) - 1) / 2
 			fmt.Fprintf(buf, "%16sPublic-Key: (%d bit)\n", "", ecdsaKey.Params().BitSize)
-			dsaKeyPrinter("X", ecdsaKey.X, buf)
-			dsaKeyPrinter("Y", ecdsaKey.Y, buf)
+			dsaKeyPrinter("X", new(big.Int).SetBytes(point[1:1+size]), buf)
+			dsaKeyPrinter("Y", new(big.Int).SetBytes(point[1+size:]), buf)
 			fmt.Fprintf(buf, "%16sCurve: %s\n", "", ecdsaKey.Params().Name)
 		} else {
 			return errors.New("certinfo: Expected ecdsa.PublicKey for type x509.DSA")

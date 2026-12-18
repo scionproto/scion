@@ -3,6 +3,9 @@ breaking:
   use:
     - FILE
 lint:
+  ignore_only:
+    PACKAGE_DIRECTORY_MATCH:
+      - proto/endhost/v1
   use:
     - DEFAULT
     - COMMENT_ENUM_VALUE

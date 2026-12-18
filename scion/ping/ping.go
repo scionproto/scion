@@ -201,14 +201,16 @@ func (p *pinger) Ping(
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		defer log.HandlePanic()
-		for range p.attempts {
+		for i := range p.attempts {
+			if i > 0 {
+				select {
+				case <-send.C:
+				case <-ctx.Done():
+					return
+				}
+			}
 			if err := p.send(remote, dPath, nextHop); err != nil {
 				errSend <- serrors.Wrap("sending", err)
-				return
-			}
-			select {
-			case <-send.C:
-			case <-ctx.Done():
 				return
 			}
 		}
