@@ -24,19 +24,12 @@ A report should include:
 keep you informed while we work on a fix and coordinate on the disclosure date with you.
 The advisory credits you unless you prefer otherwise.
 
-## Supported versions
-
-Fixes are released as a patch release of the latest minor version.
-Older versions are fixed at our discretion.
-
 ## How vulnerabilities are handled
 
 ### Fixes
 
 The fix is developed in the advisory's [temporary private fork][fork],
 both on top of the latest release and on `master`.
-The patch release contains only the fix.
-On the disclosure date the same commit is tagged as the patch release.
 
 ### Pre-disclosure list
 
@@ -44,7 +37,6 @@ As soon as we confirm the issue,
 we share it under embargo with the members of our pre-disclosure list.
 Before disclosure they also receive the fix as a source-code patch and any workarounds,
 so that they can prepare their updates.
-We don't provide patched builds before disclosure, so members build the patch themselves.
 They may apply workarounds and run patched builds on systems they operate,
 as long as doing so doesn't reveal the issue to the public.
 They must not pass the patch or patched builds on to anyone else before disclosure,
@@ -53,12 +45,18 @@ The pre-disclosure list is for vendors that ship this code in their products
 and for operators that run builds of it in production.
 To apply, contact a member of the [TC Implementation][governance] on Slack.
 
+### Releases during an embargo
+
+Regular releases continue during an embargo but **don't include** the security patch.
+We provide members of the [pre-disclosure list][pre-disclosure]
+with security patches on request.
+
 ### Disclosure
 
 The embargo period and the disclosure date are set case by case,
 normally within 90 days of the report.
-On the disclosure date we merge the fix into master, tag the patch release
-and publish the [advisory][advisories] once the release packages are built.
+On the disclosure date we merge the fix into master, tag a release
+and publish the [advisory][advisories] once its packages are built.
 If a vulnerability becomes public or is exploited before then,
 we release as soon as we can.
 
@@ -85,6 +83,7 @@ staff of the pre-disclosure organizations list.
 [report]: https://github.com/scionproto/scion/security/advisories/new
 [slack-vuln-form]: https://slack.com/shortcuts/Ft0CT032MG3V/6c6cdf55f2a856c6069749d02cc97f33
 [slack]: https://join.slack.com/t/scionproto/shared_invite/zt-3ccepqf5z-~piJ5HBOV2dnjIBNGfeJmw
+[pre-disclosure]: #pre-disclosure-list
 [fork]: https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork
 [advisories]: https://github.com/scionproto/scion/security/advisories
 [govulncheck]: https://go.dev/doc/security/vuln/
