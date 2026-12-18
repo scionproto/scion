@@ -1,6 +1,6 @@
 // Copyright 2020 Anapaya Systems
 // Copyright 2023 ETH Zurich
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -1677,11 +1677,12 @@ func (p *slowPathPacketProcessor) handleSCMPTraceRouteRequest(ifID uint16) error
 }
 
 func (p *scionPacketProcessor) validatePktLen() disposition {
-	if int(p.scionLayer.PayloadLen) == len(p.scionLayer.Payload) {
+	actual := len(p.pkt.RawPacket) - len(p.scionLayer.Contents)
+	if int(p.scionLayer.PayloadLen) == actual {
 		return pForward
 	}
 	log.Debug("SCMP response", "cause", errBadPacketSize, "header", p.scionLayer.PayloadLen,
-		"actual", len(p.scionLayer.Payload))
+		"actual", actual)
 	p.pkt.slowPathRequest = slowPathRequest{
 		spType:  slowPathType(slayers.SCMPTypeParameterProblem),
 		code:    slayers.SCMPCodeInvalidPacketSize,
@@ -2072,7 +2073,7 @@ func decodeSCMP(scmp *slayers.SCMP) ([]gopacket.SerializableLayer, error) {
 // function to replace a header with a smaller one; but the RawPacket's slice must be fixed
 // afterwards (and the preceding headers, if any).
 func updateSCIONLayer(rawPkt []byte, s slayers.SCION) error {
-	payloadOffset := len(rawPkt) - len(s.LayerPayload())
+	payloadOffset := len(s.Contents)
 
 	// Prepends must go just before payload. (and any Append will wreck it)
 	serBuf := newSerializeProxyStart(rawPkt, payloadOffset)
