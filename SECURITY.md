@@ -38,13 +38,9 @@ As soon as we confirm the issue,
 we share it under embargo with the members of our pre-disclosure list.
 Before disclosure they also receive the fix as a source-code patch and any workarounds,
 so that they can prepare their updates.
-They may apply workarounds and run patched builds on systems they operate,
-as long as doing so doesn't reveal the issue to the public.
-They must not pass the patch or patched builds on to anyone else before disclosure,
-since diffing a patched build against the last release reveals the issue.
-The pre-disclosure list is for vendors that ship this code in their products
-and for operators that run builds of it in production.
-To apply, contact us at <info@scion.org>.
+How patches are distributed before disclosure is agreed with list members for each issue,
+since publication of a patched build can reveal the issue.
+The pre-disclosure list is open only to [SCION Association members][membership].
 
 ### Releases during an embargo
 
@@ -85,6 +81,7 @@ staff of the pre-disclosure organizations list.
 [slack-vuln-form]: https://slack.com/shortcuts/Ft0CT032MG3V/6c6cdf55f2a856c6069749d02cc97f33
 [slack]: https://join.slack.com/t/scionproto/shared_invite/zt-3ccepqf5z-~piJ5HBOV2dnjIBNGfeJmw
 [pre-disclosure]: #pre-disclosure-list
+[membership]: https://www.scion.org/membership/
 [fork]: https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork
 [advisories]: https://github.com/scionproto/scion/security/advisories
 [govulncheck]: https://go.dev/doc/security/vuln/
