@@ -27,6 +27,16 @@ The advisory credits you unless you prefer otherwise.
 
 ## How vulnerabilities are handled
 
+### Timeline
+
+| Milestone | Step | Timing |
+| --- | --- | --- |
+| M0 | The report is received. | — |
+| M1 | The report is acknowledged. | Within 3 Swiss business days of M0 |
+| M2 | The issue is confirmed and shared under embargo with the pre-disclosure list. | — |
+| M3 | The fix is shared with list members as a source-code patch, with any workarounds, so that they can prepare their updates. | — |
+| M4 | Disclosure: the fix is merged into `master`, a release is tagged and the [advisory][advisories] is published once its packages are built. | Normally within 90 days of M0 |
+
 ### Fixes
 
 The fix is developed in the advisory's [temporary private fork][fork],
@@ -34,13 +44,9 @@ both on top of the latest release and on `master`.
 
 ### Pre-disclosure list
 
-As soon as we confirm the issue,
-we share it under embargo with the members of our pre-disclosure list.
-Before disclosure they also receive the fix as a source-code patch and any workarounds,
-so that they can prepare their updates.
-How patches are distributed before disclosure is agreed with list members for each issue,
-since publication of a patched build can reveal the issue.
 The pre-disclosure list is open only to [SCION Association members][membership].
+How patches are distributed before [M4][timeline] is agreed with list members for each issue,
+since publication of a patched build can reveal the issue.
 
 ### Releases during an embargo
 
@@ -50,11 +56,8 @@ with security patches on request.
 
 ### Disclosure
 
-The embargo period and the disclosure date are set case by case,
-normally within 90 days of the report.
-On the disclosure date we merge the fix into `master`, tag a release
-and publish the [advisory][advisories] once its packages are built.
-If a vulnerability becomes public or is exploited before then,
+The embargo period and the disclosure date are set case by case.
+If a vulnerability becomes public or is exploited before [M4][timeline],
 we release as soon as we can.
 
 ### Advisories
@@ -81,6 +84,7 @@ staff of the pre-disclosure organizations list.
 [slack-vuln-form]: https://slack.com/shortcuts/Ft0CT032MG3V/6c6cdf55f2a856c6069749d02cc97f33
 [slack]: https://join.slack.com/t/scionproto/shared_invite/zt-3ccepqf5z-~piJ5HBOV2dnjIBNGfeJmw
 [pre-disclosure]: #pre-disclosure-list
+[timeline]: #timeline
 [membership]: https://www.scion.org/membership/
 [fork]: https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork
 [advisories]: https://github.com/scionproto/scion/security/advisories
