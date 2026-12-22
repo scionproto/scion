@@ -73,6 +73,7 @@ py_binary(
     srcs = ["topodot.py"],
     data = [
     ],
+    imports = ["."],
     main = "topodot.py",
     python_version = "PY3",
     srcs_version = "PY3",
