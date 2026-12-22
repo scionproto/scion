@@ -60,7 +60,8 @@ jobs:
             echo "js=$(check 'private/mgmtapi/tools/(package\.json|pnpm-lock\.yaml)')"
           } >> "$GITHUB_OUTPUT"
 
-      # Dependabot only bumps the pin in requirements.txt
+      # Dependabot bumps versions only in requirements.txt. This step copies them
+      # to requirements.in.
       - name: Sync bumped versions into requirements.in
         if: >-
           steps.detect.outputs.pip_doc == 'true' ||
@@ -68,6 +69,7 @@ jobs:
           steps.detect.outputs.pip_lint == 'true'
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GROUP_UPDATE: ${{ contains(github.event.pull_request.head.ref, '/pip-tools-') }}
         run: |
           for dir in doc tools/env/pip3 tools/lint/python; do
             txt="$dir/requirements.txt"
@@ -83,7 +85,8 @@ jobs:
                     sed -i -E "s/^(${pkg_re}) *==.*/\1==${ver}/I" "$in"
                   elif grep -qiE "^${pkg_re} *>=" "$in"; then
                     sed -i -E "s/^(${pkg_re}) *>=.*/\1>=${ver}/I" "$in"
-                  else
+                  elif [ "$GROUP_UPDATE" != "true" ]; then
+                    # Security fix: set a minimum version for the package.
                     echo "${pkg}>=${ver}" >> "$in"
                   fi
                 done
