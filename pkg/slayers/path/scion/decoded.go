@@ -89,6 +89,14 @@ func (s *Decoded) Reverse() (path.Path, error) {
 	if s.NumINF == 0 {
 		return nil, serrors.New("empty decoded path is invalid and cannot be reversed")
 	}
+	if int(s.PathMeta.CurrINF) >= s.NumINF {
+		return nil, serrors.New("CurrINF out of range, path cannot be reversed",
+			"curr_inf", s.PathMeta.CurrINF, "num_inf", s.NumINF)
+	}
+	if int(s.PathMeta.CurrHF) >= s.NumHops {
+		return nil, serrors.New("CurrHF out of range, path cannot be reversed",
+			"curr_hf", s.PathMeta.CurrHF, "num_hops", s.NumHops)
+	}
 	// Reverse order of InfoFields and SegLens
 	if s.NumINF > 1 {
 		l := s.NumINF - 1
