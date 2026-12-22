@@ -10,7 +10,7 @@ sphinxcontrib-mermaid
 
 # Pinning the versions of the indirect requirements to fix Dependabot alerts.
 urllib3>=2.8.1
-idna >= 3.22
+idna>=3.22
 mistune>=3.4.0
 starlette>=1.11.1
 anyio>=4.16.0
