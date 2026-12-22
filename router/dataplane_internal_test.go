@@ -1,5 +1,5 @@
 // Copyright 2023 ETH Zurich
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -458,6 +458,49 @@ func TestSlowPathProcessing(t *testing.T) {
 			},
 			expectedLayerType: slayers.LayerTypeSCMPParameterProblem,
 		},
+		"invalid size truncated": {
+			prepareDP: func(ctrl *gomock.Controller) *dataPlane {
+				return newDP(
+					mockExternalInterfaces,
+					nil,
+					MockConnOpener{Ctrl: ctrl},
+					mockInternalNextHops,
+					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
+			},
+			mockMsg: func() []byte {
+				spkt := prepBaseMsg(t, payload, 0)
+				assert.NoError(t, spkt.SetDstAddr(addr.MustParseHost("10.0.200.200")))
+				ret := toMsg(t, spkt)
+				return ret[:len(ret)-1]
+			},
+			srcInterface: 1,
+			expectedSlowPathRequest: slowPathRequest{
+				spType: slowPathType(slayers.SCMPTypeParameterProblem),
+				code:   slayers.SCMPCodeInvalidPacketSize,
+			},
+			expectedLayerType: slayers.LayerTypeSCMPParameterProblem,
+		},
+		"invalid size trailing bytes": {
+			prepareDP: func(ctrl *gomock.Controller) *dataPlane {
+				return newDP(
+					mockExternalInterfaces,
+					nil,
+					MockConnOpener{Ctrl: ctrl},
+					mockInternalNextHops,
+					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
+			},
+			mockMsg: func() []byte {
+				spkt := prepBaseMsg(t, payload, 0)
+				assert.NoError(t, spkt.SetDstAddr(addr.MustParseHost("10.0.200.200")))
+				return append(toMsg(t, spkt), 0xff)
+			},
+			srcInterface: 1,
+			expectedSlowPathRequest: slowPathRequest{
+				spType: slowPathType(slayers.SCMPTypeParameterProblem),
+				code:   slayers.SCMPCodeInvalidPacketSize,
+			},
+			expectedLayerType: slayers.LayerTypeSCMPParameterProblem,
+		},
 	}
 
 	for name, tc := range testCases {
@@ -488,6 +531,21 @@ func TestSlowPathProcessing(t *testing.T) {
 			assert.NotNil(t, packet.Layer(tc.expectedLayerType))
 		})
 	}
+}
+
+// TestUpdateSCIONLayerTrailingBytes checks that [updateSCIONLayer] handles
+// trailing bytes, which one-hop packets may carry because they skip [validatePktLen].
+func TestUpdateSCIONLayerTrailingBytes(t *testing.T) {
+	spkt := prepBaseMsg(t, nil, 0)
+	raw := append(toMsg(t, spkt), 0xff)
+	spkt.FlowID = 0xabcde
+	want := append(toMsg(t, spkt), 0xff)
+
+	var s slayers.SCION
+	require.NoError(t, s.DecodeFromBytes(raw, gopacket.NilDecodeFeedback))
+	s.FlowID = 0xabcde
+	require.NoError(t, updateSCIONLayer(raw, s))
+	assert.Equal(t, want, raw)
 }
 
 // TestDispatchedPorts checks that the internal link delivers packets for ports in the

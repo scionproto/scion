@@ -15,6 +15,7 @@
 package slayers_test
 
 import (
+	"encoding/binary"
 	"fmt"
 	"testing"
 
@@ -564,5 +565,9 @@ func prepRawPacketWithExtn(t *testing.T, extns ...slayers.L4ProtocolType) []byte
 	_, err := buf.AppendBytes(9) // dummy UDP with 1 byte payload
 	require.NoError(t, err)
 
-	return buf.Bytes()
+	// The header was serialized before the rest was appended, so fix PayloadLen.
+	raw := buf.Bytes()
+	hdrLen := int(scn.HdrLen) * slayers.LineLen
+	binary.BigEndian.PutUint16(raw[6:8], uint16(len(raw)-hdrLen))
+	return raw
 }
