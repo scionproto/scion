@@ -132,22 +132,22 @@ use_repo(pnpm, "pnpm")
 bazel_dep(name = "rules_python", version = "1.9.0")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
-python.toolchain(python_version = "3.12")
+python.toolchain(python_version = "3.13")
 
 pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
 pip.parse(
     hub_name = "scion_python_deps",
-    python_version = "3.12",
+    python_version = "3.13",
     requirements_lock = "//tools/env/pip3:requirements.txt",
 )
 pip.parse(
     hub_name = "scion_python_lint_deps",
-    python_version = "3.12",
+    python_version = "3.13",
     requirements_lock = "//tools/lint/python:requirements.txt",
 )
 pip.parse(
     hub_name = "scion_python_doc_deps",
-    python_version = "3.12",
+    python_version = "3.13",
     requirements_lock = "//doc:requirements.txt",
 )
 use_repo(
