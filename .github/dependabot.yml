@@ -20,8 +20,6 @@ updates:
   - package-ecosystem: pip
     directories:
       - "/doc"
-      - "/tools/env/pip3"
-      - "/tools/lint/python"
     schedule:
       interval: weekly
     commit-message:
