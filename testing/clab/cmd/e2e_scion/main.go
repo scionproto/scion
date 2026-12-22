@@ -155,8 +155,8 @@ func runJobs(jobs []job) []result {
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			deadline := time.Now().Add(*retryFor)
 			results[i] = probe(jobs[i])
+			deadline := time.Now().Add(*retryFor)
 			for !results[i].ok && time.Now().Before(deadline) {
 				r := results[i]
 				fmt.Printf("retrying %s %s -> %s: %s\n%s\n",
