@@ -1,0 +1,21 @@
+--- # Path failover topology
+# The client AS 1-ff00:0:111 has two parallel links to the core, each on its own
+# border router. The server AS 1-ff00:0:112 is reachable over either of them,
+# so there are exactly two paths from 111 to 112:
+#
+#   111#1 -> 110#1 , 110#3 -> 112#1   (primary, via br1-ff00_0_110-1)
+#   111#2 -> 110#2 , 110#3 -> 112#1   (backup)
+ASes:
+  "1-ff00:0:110":
+    core: true
+    voting: true
+    authoritative: true
+    issuing: true
+  "1-ff00:0:111":
+    cert_issuer: 1-ff00:0:110
+  "1-ff00:0:112":
+    cert_issuer: 1-ff00:0:110
+links:
+  - {a: "1-ff00:0:110#1", b: "1-ff00:0:111#1", linkAtoB: CHILD}
+  - {a: "1-ff00:0:110#2", b: "1-ff00:0:111#2", linkAtoB: CHILD}
+  - {a: "1-ff00:0:110#3", b: "1-ff00:0:112#1", linkAtoB: CHILD}

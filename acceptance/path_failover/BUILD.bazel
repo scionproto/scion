@@ -1,0 +1,13 @@
+load("//acceptance/common:topogen.bzl", "topogen_test")
+
+topogen_test(
+    name = "test",
+    src = "test.py",
+    args = [
+        "--executable=failover-app:$(location //acceptance/path_failover/failover-app)",
+    ],
+    data = [
+        "//acceptance/path_failover/failover-app",
+    ],
+    topo = ":topology.topo",
+)
