@@ -38,6 +38,40 @@ func TestConfigSample(t *testing.T) {
 	CheckTestConfig(t, &cfg, config.IDSample)
 }
 
+func TestMaxMemory(t *testing.T) {
+	for value, want := range map[string]config.MemoryLimit{
+		`"auto"`:   0,
+		`"300MB"`:  300e6,
+		`"1.5GiB"`: 3 << 29,
+		`4096`:     4096,
+	} {
+		var cfg config.Config
+		err := toml.Unmarshal([]byte("[router.afxdp]\nmax_memory = "+value), &cfg)
+		assert.NoError(t, err, value)
+		assert.Equal(t, want, cfg.Router.AFXDP.MaxMemory, value)
+	}
+	for _, value := range []string{`"lots"`, `""`, `"0"`, `0`, `"0GB"`, `-1`} {
+		var cfg config.Config
+		err := toml.Unmarshal([]byte("[router.afxdp]\nmax_memory = "+value), &cfg)
+		assert.Error(t, err, value)
+	}
+}
+
+// TestMemoryLimitText ensures that the router can read the config it prints.
+func TestMemoryLimitText(t *testing.T) {
+	for limit, want := range map[config.MemoryLimit]string{
+		0:     "auto",
+		300e6: "300MB",
+	} {
+		text, err := limit.MarshalText()
+		assert.NoError(t, err)
+		assert.Equal(t, want, string(text))
+		got := config.MemoryLimit(1)
+		assert.NoError(t, got.UnmarshalText(text))
+		assert.Equal(t, limit, got)
+	}
+}
+
 func InitTestConfig(cfg *config.Config) {
 	apitest.InitConfig(&cfg.API)
 	envtest.InitTest(&cfg.General, &cfg.Metrics, nil, nil)

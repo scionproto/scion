@@ -92,6 +92,7 @@ func (l *linkPTP) start(
 
 	l.procQs = procQs
 	l.pool = pool
+	l.indexTxConns()
 
 	// Start the netlink watcher before the first lookup. It subscribes in its own
 	// goroutine and can still miss an update that arrives before it has subscribed.
@@ -189,8 +190,8 @@ func (l *linkPTP) SendBlocking(p *router.Packet) {
 	}
 }
 
-func (l *linkPTP) receive(p *router.Packet) {
-	receivePacket(p, l, l.metrics, l.procQs, l.seed, l.pool)
+func (l *linkPTP) receive(p *router.Packet) bool {
+	return receivePacket(p, l, l.metrics, l.procQs, l.seed, l.pool)
 }
 
 func newPtpLink(

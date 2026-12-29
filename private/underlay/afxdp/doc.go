@@ -14,6 +14,7 @@
 
 // Package afxdp provides zero-copy-capable AF_XDP sockets.
 // Interface owns the XDP program and eBPF objects; Socket binds to one RX/TX queue.
+// Sockets can share a UMEM to forward packets without copying them.
 //
 // AF_XDP uses four rings:
 //

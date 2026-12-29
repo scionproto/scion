@@ -28,8 +28,9 @@ import (
 
 // Options holds the parsed JSON options of one link.
 // Only [Options.RxQueues] and [Options.TxQueues] are per link. The other fields apply
-// to every socket the underlay opens from then on, and a queue's existing socket keeps
-// its settings.
+// to every socket the underlay adds from then on, and a queue's existing socket keeps
+// its settings. Sockets that share a UMEM use the largest [Options.FrameSize]
+// among them, and hugepages unless one of them opts out.
 type Options struct {
 	RxQueues        []uint32 `json:"rx_queues,omitempty"`
 	TxQueues        []uint32 `json:"tx_queues,omitempty"`

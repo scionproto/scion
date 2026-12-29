@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/scionproto/scion/pkg/log"
+	"github.com/scionproto/scion/pkg/private/bytesize"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/private/util"
 	"github.com/scionproto/scion/private/config"
@@ -56,14 +57,54 @@ type RouterConfig struct {
 	// PreferredUnderlays maps an underlay protocol to the implementation to use for it.
 	// A protocol without an entry gets its default implementation, "inet" for "udpip".
 	PreferredUnderlays map[string]string `toml:"preferred_underlays,omitempty"`
-	Neighbor           Neighbor          `toml:"neighbor,omitempty"`
+	AFXDP              AFXDP             `toml:"afxdp,omitempty"`
 }
 
-// Neighbor bounds what an underlay's neighbor cache holds while it resolves
-// MAC addresses. It applies to underlays that resolve addresses themselves,
-// which today means udpip:afxdp. Zero values take a default, and CacheMax,
-// ProbeInterval and ProbeAttempts take theirs from the kernel's own neighbor
-// table settings.
+// AFXDP configures the udpip:afxdp underlay. Others ignore it.
+type AFXDP struct {
+	// MaxMemory limits how much memory the whole router uses.
+	MaxMemory MemoryLimit `toml:"max_memory,omitempty"`
+	Neighbor  Neighbor    `toml:"neighbor,omitempty"`
+}
+
+func (cfg *AFXDP) ConfigName() string {
+	return "afxdp"
+}
+
+func (cfg *AFXDP) Sample(dst io.Writer, path config.Path, ctx config.CtxMap) {
+	config.WriteString(dst, afxdpConfigSample)
+}
+
+// MemoryLimit is a number of bytes.
+// 0 stands for "auto": whatever is available when the router starts.
+type MemoryLimit uint64
+
+func (l MemoryLimit) MarshalText() ([]byte, error) {
+	if l == 0 {
+		return []byte("auto"), nil
+	}
+	return []byte(bytesize.Size(l).String()), nil
+}
+
+func (l *MemoryLimit) UnmarshalText(text []byte) error {
+	if string(text) == "auto" {
+		*l = 0
+		return nil
+	}
+	size, err := bytesize.Parse(string(text))
+	if err != nil {
+		return serrors.Wrap(`router.afxdp.max_memory must be "auto" or a size`, err)
+	}
+	if size == 0 {
+		return serrors.New(`router.afxdp.max_memory must not be 0, use "auto" instead`)
+	}
+	*l = MemoryLimit(size)
+	return nil
+}
+
+// Neighbor bounds what the neighbor cache holds while it resolves MAC addresses.
+// Zero values take a default, and CacheMax, ProbeInterval and ProbeAttempts
+// take theirs from the kernel's own neighbor table settings.
 type Neighbor struct {
 	// QueueLen is the number of packets held per unresolved neighbor.
 	// Default 3. RFC 1122 section 2.3.2.2 asks for at least one.
@@ -176,6 +217,7 @@ func (cfg *RouterConfig) InitDefaults() {
 
 func (cfg *RouterConfig) Sample(dst io.Writer, path config.Path, ctx config.CtxMap) {
 	config.WriteString(dst, routerConfigSample)
+	config.WriteSample(dst, path, ctx, &cfg.AFXDP)
 }
 
 func (cfg *Config) InitDefaults() {

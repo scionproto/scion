@@ -58,12 +58,15 @@ func NewConnector(config config.RouterConfig, features env.Features) *Connector 
 				ReceiveBufferSize:     config.ReceiveBufferSize,
 				SendBufferSize:        config.SendBufferSize,
 				PreferredUnderlays:    config.PreferredUnderlays,
-				Neighbor: NeighborConfig{
-					QueueLen:      config.Neighbor.QueueLen,
-					QueueTotal:    config.Neighbor.QueueTotal,
-					CacheMax:      config.Neighbor.CacheMax,
-					ProbeInterval: config.Neighbor.ProbeInterval.Duration,
-					ProbeAttempts: config.Neighbor.ProbeAttempts,
+				AFXDP: AFXDPConfig{
+					MaxMemory: uint64(config.AFXDP.MaxMemory),
+					Neighbor: NeighborConfig{
+						QueueLen:      config.AFXDP.Neighbor.QueueLen,
+						QueueTotal:    config.AFXDP.Neighbor.QueueTotal,
+						CacheMax:      config.AFXDP.Neighbor.CacheMax,
+						ProbeInterval: config.AFXDP.Neighbor.ProbeInterval.Duration,
+						ProbeAttempts: config.AFXDP.Neighbor.ProbeAttempts,
+					},
 				},
 			},
 			features.ExperimentalSCMPAuthentication,

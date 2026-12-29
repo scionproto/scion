@@ -105,6 +105,7 @@ func (l *linkInternal) start(
 
 	l.procQs = procQs
 	l.pool = pool
+	l.indexTxConns()
 
 	l.neighbors.start(l.pool)
 
@@ -188,8 +189,8 @@ func (l *linkInternal) SendBlocking(p *router.Packet) {
 	}
 }
 
-func (l *linkInternal) receive(p *router.Packet) {
-	receivePacket(p, l, l.metrics, l.procQs, l.seed, l.pool)
+func (l *linkInternal) receive(p *router.Packet) bool {
+	return receivePacket(p, l, l.metrics, l.procQs, l.seed, l.pool)
 }
 
 func newInternalLink(

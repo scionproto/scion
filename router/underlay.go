@@ -85,7 +85,7 @@ type Underlay interface {
 	// buffer, such that the largest underlay header declared across all underlay providers can
 	// be prepended to the SCION header without having to copy the packet or to allocate a separate
 	// buffer. Note that, in most cases, this depends on the cooperation of the ingest underlay
-	// provider.
+	// provider. With a [FramePool], it always does.
 	Headroom() int
 
 	// SetDispatchPorts sets the range of auto-dispatched ports and default endhost port (the shim
@@ -105,7 +105,8 @@ type Underlay interface {
 	// incoming packets to its output channels and will send packets present on its input
 	// channels. Only connection in existence at the time of calling Start() will be
 	// started. Calling Start has no effect on already running connections.
-	Start(ctx context.Context, pool PacketPool, proQs []chan *Packet)
+	// If it returns an error, the provider isn't running.
+	Start(ctx context.Context, pool PacketPool, proQs []chan *Packet) error
 
 	// Stop puts the provider in the stopped state. In that state, the provider no longer delivers
 	// incoming packets and ignores packets present on its input channels. The provider is fully

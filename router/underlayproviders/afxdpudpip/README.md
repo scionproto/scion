@@ -1,230 +1,129 @@
-# afxdpudpip — AF_XDP UDP/IP Underlay
+# AF_XDP Underlay
 
-This SCION router underlay carries SCION packets wrapped in Ethernet/IP/UDP over raw AF_XDP
-sockets. It uses `XDP_ZEROCOPY` where supported and otherwise falls back to copy mode. On
-zerocopy queues, it also enables IPv6 UDP checksum offload when the kernel and driver
-advertise AF_XDP `tx-checksum`.
+This package implements the `udpip` underlay with
+[AF_XDP](https://docs.kernel.org/networking/af_xdp.html) sockets, which bypass the kernel's network
+stack. The [manual](../../../doc/manuals/router.rst) explains how to enable and configure it, and
+what it needs.
 
-The underlay is opt-in. Set `router.preferred_underlays.udpip` to `"afxdp"`. The default is
-`inet`. See [doc/manuals/router.rst](../../../doc/manuals/router.rst).
+## Packet Flow
 
-## Scope and Limitations
-
-This underlay targets the common SCION use case, with these constraints:
-
-- **No IP fragmentation.** On TX, IPv4 sets DF per
-  [RFC 791 §3.1](https://www.rfc-editor.org/rfc/rfc791#section-3.1), and IPv6 emits no Fragment
-  extension header per [RFC 8200 §4.5](https://www.rfc-editor.org/rfc/rfc8200#section-4.5). On
-  RX, only the first IPv4 fragment contains the UDP header, so only it reliably matches an
-  AF_XDP filter. XDP drops a matching first fragment (`MF=1`); later fragments have a nonzero
-  offset, usually pass to the kernel, and are discarded when reassembly times out. IPv6
-  fragments take the non-UDP branch because `NextHeader=44`; the kernel receives and discards
-  them because no socket is bound to the relevant ports. Thus, no fragments reach the SCION
-  router's userspace RX path. The path MTU comes from SCION path metadata, so a fragment
-  indicates a misconfigured peer or non-conforming sender.
-- **MTU is limited by the configured UMEM `frame_size`.** The default supports Ethernet MTU
-  1500; jumbo frames are unsupported. See *AF_XDP Per-Link Options* in
-  [doc/manuals/router.rst](../../../doc/manuals/router.rst) for tuning options.
-
-For other L2 transports for IP/UDP, use the `inet` udpip underlay.
-
-## Packet Lifecycle
-
-### RX Path
+Each NIC queue in use has a connection: an AF_XDP socket with a receiver and a sender goroutine.
 
 ```mermaid
-flowchart TD
-    subgraph NIC
-        A[NIC receives Ethernet frame — DMA to ring buffer]
+flowchart TB
+    A[NIC queue] --> B[XDP program]
+    B -->|ARP, NDP, other| K[Kernel network stack]
+    B -->|SCION| C
+    B --> X1([Drop: malformed,<br>fragment, RX ring full])
+    K -.->|neighbor updates| N
+    subgraph router [Router process]
+        N[Neighbor cache] -.->|next hop's MAC| D
+        C[Receiver] --> D[Processor] --> E[Sender]
+        C --> X2([Drop: invalid,<br>queue full])
+        D -->|needs SCMP reply| S[Slow path] --> E
+        D & S --> X3([Drop: invalid,<br>queue full, no MAC])
+        E --> X4([Drop: TX ring full])
     end
+    E ---> F[NIC queue]
 
-    subgraph eBPF ["eBPF (kernel, runs per packet)"]
-        B[Parse Ethernet + IP + UDP when present]
-        BF{IPv4 fragment?}
-        C{Dest IP:port in sock_map_flt?}
-        D[XDP_PASS — kernel stack]
-        E[bpf_redirect_map → AF_XDP socket by queue ID]
-        F[XDP_PASS — ARP / ICMPv6 to kernel]
-        G[XDP_DROP — malformed]
-        GF[XDP_DROP — fragment of filtered flow]
-    end
-
-    subgraph Userspace ["Userspace (Go)"]
-        H[socket.Wait + socket.Receive — up to 64 frames]
-        I[Copy each frame to packet buffer — release UMEM frame]
-        J{Parse Ethertype per frame}
-        K[IPv4: extract 4-byte IPs — require protocol 17]
-        L[IPv6: extract 16-byte IPs — require protocol 17]
-        M{Lookup link by address}
-        N[PTP link: known remote peer]
-        O[Internal: store remote address in HeadBytes]
-        P[Drop as invalid]
-        Q[receivePacket: FNV-1a hash of flow ID + address header]
-        R[Enqueue to processor queue]
-    end
-
-    A --> B
-    B --> C
-    C -->|yes| BF
-    C -->|no, ARP/ICMPv6| F
-    C -->|no, other traffic| D
-    BF -->|no| E
-    BF -->|yes| GF
-    B -->|malformed| G
-    E --> H
-    H --> I --> J
-    J -->|0x0800| K
-    J -->|0x86DD| L
-    K --> M
-    L --> M
-    M -->|fourTuple match| N
-    M -->|addrPort match| O
-    M -->|no match| P
-    N --> Q
-    O --> Q
-    Q --> R
+    classDef scion stroke:#2a78d6,stroke-width:2px
+    classDef neigh stroke:#1f9d74,stroke-width:2px
+    classDef drop stroke:#cf222e,stroke-width:2px
+    style router fill:none,stroke:#888
+    class C,D,S,E,F scion
+    class K,N neigh
+    class X1,X2,X3,X4 drop
+    linkStyle 2,6,7,9,10,14 stroke:#2a78d6,stroke-width:2px
+    linkStyle 1,4,5 stroke:#1f9d74,stroke-width:2px
+    linkStyle 3,8,11,12,13 stroke:#cf222e,stroke-width:2px
 ```
 
-### TX Path
+1. The [XDP program](../../../private/underlay/ebpf/sockfilter.c) redirects UDP packets for the
+   router's addresses to the socket of the queue they arrived on. It drops malformed packets and
+   [fragments](#limitations), and passes everything else to the kernel, such as ARP and NDP.
+2. The [receiver](udp_connection.go) finds the link by address. The link hashes the flow ID and the
+   SCION addresses to pick a processor.
+3. The processor passes the packet to the outgoing link, which uses the same hash to pick a
+   connection, so flows stay in order. The link prepends the Ethernet, IP and UDP headers. If it
+   doesn't know the next hop's MAC address yet, the packet waits in the
+   [neighbor cache](neighbors.go), which learns addresses from the kernel over
+   [rtnetlink](https://manpages.debian.org/bookworm/manpages/rtnetlink.7.en.html).
+4. The [sender](udp_connection.go) puts packets on the TX ring in batches. It only copies those that
+   aren't in its socket's memory yet.
 
-```mermaid
-flowchart TD
-    subgraph Userspace ["Userspace (Go)"]
-        A[Router processor enqueues packet]
-        B[FNV-1a hash of flow ID + address header — select TX connection / queue]
-        C[finishPacket — prepare link-specific header]
-        D{Link type?}
-        E[Resolve destination in ARP/NDP cache]
-        F[Atomically load cached header, built once]
-        G{MAC resolved?}
-        H[Backlog — retry after resolution]
-        I[Prepend header template — patch destination MAC + IP]
-        J{Header built?}
-        K[Build header, resolve neighbor, backlog if needed]
-        L[Prepend cached header]
-        M{IPv4 or IPv6?}
-        N[Update total length]
-        O[Recompute IPv4 header checksum in software — ~8 ns]
-        P[Set UDP checksum = 0 — optional per RFC 768]
-        Q[Update payload length]
-        R{Selected TX conn csumOffload?}
-        S[Compute only pseudo-header partial sum — ~10 ns]
-        T[Compute full UDP checksum in software — ~300 ns]
-        U[Enqueue to selected TX connection queue]
-        V[send goroutine: batch dequeue up to batchSize]
-        W[Copy packet into free UMEM frame]
-        X{Selected TX conn csumOffload && IPv6?}
-        Y[SubmitCsumOffload — metadata + XDP_TX_METADATA flag]
-        Z[Submit — standard descriptor]
-        AA[FlushTx — publish batch to kernel]
-    end
+SCMP messages are forwarded like any other SCION packet. If the router has to send one itself, such
+as an error or a traceroute reply, the processor hands the packet to the
+[slow path](../../../doc/dev/design/BorderRouter.rst#slow-path). The reply leaves through the link
+that the packet came from.
 
-    subgraph Kernel ["Kernel / NIC"]
-        AC{Queue is zerocopy?}
-        AD[NIC reads UMEM frame, completes requested checksum, transmits]
-        AE[Kernel copies frame to SKB — normal-stack transmit]
-    end
+There are two types of links. A [`linkPTP`](link_ptp.go) leads to a single router, in a neighboring
+AS or the same one, so it can cache the headers. The [`linkInternal`](link_internal.go) leads to
+all hosts of the local AS, so it fills in the destination for each packet.
 
-    A --> B --> C --> D
-    D -->|Internal| E
-    D -->|PTP| F
-    E --> G
-    G -->|no| H
-    G -->|yes| I
-    F --> J
-    J -->|no| K
-    J -->|yes| L
-    I --> M
-    K --> M
-    L --> M
-    M -->|IPv4| N --> O --> P
-    M -->|IPv6| Q --> R
-    R -->|yes| S
-    R -->|no| T
-    P --> U
-    S --> U
-    T --> U
-    U --> V --> W --> X
-    X -->|yes| Y
-    X -->|no| Z
-    Y --> AA
-    Z --> AA
-    AA --> AC
-    AC -->|yes| AD
-    AC -->|no| AE
-```
+## Shared UMEM
 
-### Internal vs PTP Links
+A socket can only send packets from its own memory (UMEM). So connections share theirs, and packets
+can leave from the same frame that they arrived in.
 
-```mermaid
-flowchart LR
-    subgraph Internal Link
-        direction TB
-        A1[One per underlay] --> A2[Dynamic remote — per-packet resolution]
-        A2 --> A3[ARP/NDP lookup every send]
-        A3 --> A4[Patch destination MAC + IP in header template]
-        A4 --> A5[Supports SVC address resolution]
-    end
+But for every socket, the kernel allocates a
+[`struct xdp_buff_xsk`](https://github.com/torvalds/linux/blob/v6.18/include/net/xsk_buff_pool.h#L25-L32)
+for [each frame](https://github.com/torvalds/linux/blob/v6.18/net/xdp/xsk_buff_pool.c#L70) of the
+UMEM. Every socket also adds frames, so this memory grows with the square of the number of sockets.
+If it's more than `router.afxdp.max_memory` allows, [`groupConnections`](sockets.go) splits the
+connections into groups with a UMEM each. Packets that change groups are copied, so it makes as few
+groups as possible.
 
-    subgraph PTP Link
-        direction TB
-        B1[One per external/sibling peer] --> B2[Fixed remote known at creation]
-        B2 --> B3[Resolve neighbor once — cache header atomically]
-        B3 --> B4[Header rebuilt only on MAC change]
-        B4 --> B5[Optional BFD liveness — external only]
-    end
-```
+- Each group gets queues of every NIC that has enough, and links prefer TX queues in the packet's
+  group. That avoids most copies, except on the way to local hosts: the internal link only uses
+  queue 0.
+- A [`router.FramePool`](../../framepool.go) manages the frames of a group. The rest of the router
+  treats packets in it like any others.
+- Receivers leave a few free frames for packets that have to be copied, such as BFD messages.
+  Otherwise, sessions could go down under load.
+- If `RLIMIT_MEMLOCK` is too low, each connection is a group of its own. See *AF_XDP Memory* in the
+  manual.
 
-## Checksum Offload
+## Overload
 
-- IPv4 TX never uses AF_XDP checksum offload. Software always recomputes the IPv4 header
-  checksum and leaves the UDP checksum zero.
-- IPv6 TX uses checksum offload when the selected TX connection has `csumOffload=true`.
-  Userspace writes the IPv6 UDP pseudo-header seed and submits AF_XDP TX metadata. The NIC,
-  which cannot see the pseudo-header fields, sums the UDP header and payload to finish the
-  checksum.
-- `csumOffload=true` requires all of the following:
-  1. The kernel accepts UMEM TX metadata registration (`XDP_UMEM_TX_METADATA_LEN`).
-  2. The bound AF_XDP queue uses zerocopy mode.
-  3. The netdevice advertises AF_XDP `xsk-features: tx-checksum` through the `netdev`
-     generic-netlink family.
-- If any check fails, IPv6 uses a full software UDP checksum instead of emitting a seed that
-  the queue would not complete.
-- The decision is per selected TX connection, not per link. A multi-queue link can safely mix
-  queues with different capabilities.
-- UMEM may reserve TX metadata headroom even when offload is disabled. This keeps descriptor
-  addressing consistent and does not imply offload is active.
+With few CPUs, the router could spend most of its time on packets that it has to drop later. So
+whoever finds the next queue full yields the CPU, and receivers take fewer packets at once until
+the queue has room again.
+
+In copy mode, packets are sent during the system call, at most 32 at a time. If a TX ring fills up,
+the receiver of the same socket helps to send.
+
+## Checksums
+
+- **IPv4** packets have no UDP checksum, since it's
+  [optional](https://www.rfc-editor.org/rfc/rfc768). The header checksum is computed in software.
+- **IPv6** [requires](https://www.rfc-editor.org/rfc/rfc8200#section-8.1) a UDP checksum. The NIC
+  computes it if the queue uses zero-copy and both kernel and driver support
+  [TX metadata](https://docs.kernel.org/networking/xsk-tx-metadata.html). A link can have queues
+  with and without this offload.
+
+## Limitations
+
+- **No fragments.** We set DF, and drop fragments or leave them to the kernel, which discards them.
+  SCION paths include the MTU, so fragments are a sign of a misconfigured sender.
+- **No jumbo frames.** A packet has to fit into a UMEM frame, see `frame_size` in the manual.
+- **Ethernet only.** Use the `inet` underlay for anything else.
 
 ## Metrics
 
-XDP-dropped packets bypass userspace and its normal RX counters. The XDP program maintains
-kernel-side counters, while AF_XDP sockets expose drop/error statistics. Separate Prometheus
-metric families publish each source. On every scrape, userspace reads the eBPF map and calls
-`getsockopt(XDP_STATISTICS)` once per socket; the forwarding path reads neither.
+Packets that are dropped before the router receives them only show up here:
 
-- `router_xdp_drops_total{nic, reason}` — `XDP_DROP` counts from the `drop_counters`
-  `PERCPU_ARRAY` in [sockfilter.c](../../../private/underlay/ebpf/sockfilter.c).
-  Reasons: `eth_malformed`, `ip_malformed`, `udp_malformed`, `fragment`.
-- `router_afxdp_socket_drops_total{nic, queue, stat}` —
-  `getsockopt(SOL_XDP, XDP_STATISTICS)`, where `stat` is `rx_dropped`, `rx_invalid_descs`,
-  `tx_invalid_descs`, `rx_ring_full`, `rx_fill_ring_empty_descs`, or `tx_ring_empty_descs`.
+- `router_xdp_drops_total{nic, reason}`: malformed packets and fragments that the XDP program
+  dropped.
+- `router_afxdp_socket_drops_total{nic, queue, stat}`: the kernel's
+  [statistics](https://docs.kernel.org/networking/af_xdp.html#xdp-statistics-getsockopt) for each
+  socket. Despite the name, `rx_fill_ring_empty_descs` and `tx_ring_empty_descs` count how often a
+  ring was empty, not packets.
 
-Only the drop path touches `drop_counters`. The eBPF program increments the current CPU's
-slot; userspace sums the per-CPU slots into one value on each scrape.
+## Golden Files
 
-The C `DROP_REASON_*` indices must match Go's `ebpf.DropReasonNames`. `NewInterface` fails if
-`drop_counters.MaxEntries != len(DropReasonNames)`.
+`testdata` has packets that Linux itself sent over a veth pair. The tests compare ours with them,
+byte by byte. To regenerate them, run this as root:
 
-## Test Validation
-
-- `testdata/*.bin` contains golden Ethernet/IP/UDP frames captured from the Linux stack on a
-  veth pair. Before commit, kernel-variable fields are normalized to the fixed canonical
-  values emitted by this implementation, keeping the files deterministic across runs.
-- Package tests compare the output of `finishPacket` with those frames byte-for-byte. They
-  also compare output from the lower-level builders in `internal/headers` and
-  [`private/underlay/checksum`](../../../private/underlay/checksum).
-- The golden files validate finalized software-checksum packets. A separate unit test verifies
-  that the IPv6 checksum-offload path in `finishPacket` writes the expected pseudo-header
-  seed.
-- Maintainers explicitly regenerate golden files with
-  `go run ./router/underlayproviders/afxdpudpip/cmd/packetgolden`; CI does not require this.
+```bash
+go run ./router/underlayproviders/afxdpudpip/cmd/packetgolden
+```

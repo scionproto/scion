@@ -89,6 +89,9 @@ func (c *statsCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	socks := make([]sockSample, 0, len(c.u.allConnections))
 	for _, conn := range c.u.allConnections {
+		if conn.socket == nil {
+			continue
+		}
 		stats, err := conn.socket.Stats()
 		if err != nil {
 			log.Debug("reading AF_XDP socket stats",

@@ -12,9 +12,9 @@ for the UDP/IP underlay protocol:
 * **AF_XDP** (``afxdp``): Opt-in, Linux only. Uses
   `AF_XDP sockets <https://docs.kernel.org/networking/af_xdp.html>`_ to bypass the kernel
   network stack, delivering packets directly to userspace achieving higher performance.
-  Supports multi-queue NICs, but each link receives on only one queue. Requires Linux 5.9
-  or later and capabilities ``CAP_NET_ADMIN``, ``CAP_NET_RAW``, and ``CAP_BPF``.
-  See :ref:`router-afxdp-prerequisites`.
+  Supports multi-queue NICs, but each link receives on only one queue.
+  Requires Linux 5.15, Linux 6.0 or later, or RHEL 9.2 or later, and capabilities
+  ``CAP_NET_ADMIN``, ``CAP_NET_RAW``, and ``CAP_BPF``. See :ref:`router-afxdp-prerequisites`.
 
 The router uses ``afxdp`` only if
 :option:`router.preferred_underlays.udpip <router-conf-toml udpip>` asks for it.
@@ -241,74 +241,6 @@ considers the following options.
          Can be overridden for specific inter-AS BFD sessions with
          :option:`bfd.required_min_rx_interval <topology-json required_min_rx_interval>`.
 
-   .. object:: neighbor
-
-      Limits for the packets a router keeps while it looks up a neighbor's MAC address.
-      These settings are read only by the "afxdp" underlay.
-      With "inet" the kernel does the lookup and its own settings apply.
-
-      The lookup takes a few milliseconds. Packets sent to unresolved neighbors wait
-      in a queue for that time instead of being dropped. Without the queue, the first
-      packets sent to a neighbor are always lost. That costs a beacon interval at
-      every hop while a topology comes up, and it breaks anything that sends once and
-      waits, such as ``scion ping -c 1``, since nothing sends those packets again.
-
-      The router follows what the Linux neighbor subsystem does, and takes its
-      defaults from the kernel it runs on. It differs in four places:
-
-      * The kernel measures its queue in bytes and allocates memory as it goes.
-        The router counts packets and takes them from a pool it allocated at startup,
-        which is why ``queue_len`` and ``queue_total`` exist.
-      * The kernel ages unused entries out of its table.
-        The router only enforces ``cache_max``.
-      * The router sends no ARP or NDP itself. It sends one UDP packet to the discard
-        port of the address, which makes the kernel do the lookup.
-      * The kernel answers the sender with an ICMP error when it gives up on an address.
-        The router says nothing, it just counts the packets it drops and leaves
-        the sender to time out.
-
-      .. option:: queue_len = <int> (Default: 3)
-
-         How many packets are kept for one neighbor.
-         They are sent in the order they arrived.
-         When the queue is full, the oldest one is dropped to make room for the newest.
-         :rfc:`1122`, section 2.3.2.2 asks for at least one.
-
-      .. option:: queue_total = <int> (Default: 64)
-
-         How many packets a link keeps for all of its neighbors together.
-         This puts a ceiling on the buffers that someone sending to addresses that
-         never answer can tie up.
-
-      .. option:: cache_max = <int> (Default: net.ipv4.neigh.default.gc_thresh3)
-
-         How many neighbors a link remembers. When the table is full, an arbitrary entry
-         is dropped. Dropping a resolved neighbor costs a kernel lookup on next use, and
-         dropping an unresolved one loses its queued packets.
-
-         The default is read once at startup from
-         ``/proc/sys/net/ipv4/neigh/default/gc_thresh3``, or ``1024`` when that file cannot
-         be read. The IPv6 value is ignored, since the kernel's default is the same for both.
-
-      .. option:: probe_interval = <duration> (Default: net.ipv4.neigh.default.retrans_time_ms)
-
-         How long to wait before asking again for an address that has not answered.
-
-         The default is read once at startup from
-         ``/proc/sys/net/ipv4/neigh/default/retrans_time_ms``,
-         or ``1s`` when that file cannot be read.
-
-      .. option:: probe_attempts = <int> (Default: net.ipv4.neigh.default.mcast_solicit)
-
-         How many times an address is asked for before the router gives up and drops the
-         packets waiting for it. With ``probe_interval`` this sets the longest a packet
-         can wait. A packet that arrives after its sender gave up is of no use,
-         and it holds a buffer until then.
-
-         The default is read once at startup from
-         ``/proc/sys/net/ipv4/neigh/default/mcast_solicit``,
-         or ``3`` when that file cannot be read.
-
    .. object:: preferred_underlays
 
       .. option:: udpip = <string>, default = "inet"
@@ -320,8 +252,8 @@ considers the following options.
          * "inet": An implementation based on AF_INET sockets and portable to many Unix-like
            platforms.
          * "afxdp": An implementation based on AF_XDP sockets and eBPF filtering, which
-           is less portable and requires Linux 5.9 or later (for BPF link-based XDP
-           attachment). See :ref:`router-afxdp-prerequisites`.
+           is less portable and requires Linux 5.15, Linux 6.0 or later, or RHEL 9.2 or later.
+           See :ref:`router-afxdp-prerequisites`.
 
          "afxdp" is opt-in. The router uses it only if it is preferred here:
 
@@ -337,6 +269,86 @@ considers the following options.
          designate future underlay protocols). Entries for nonexistent underlay protocols are
          silently ignored.
 
+   .. object:: afxdp
+
+      Settings for the ``afxdp`` underlay. Others ignore them.
+
+      .. option:: max_memory = <size>|"auto" (Default: "auto")
+
+         The most memory that the router may use, for example ``"300MB"`` or ``"1.5GiB"``
+         (see :ref:`common-conf-size`). ``"auto"`` means as much as it needs and is available.
+         With more memory, the router has to copy fewer packets. See :ref:`router-afxdp-memory`.
+
+         The router doesn't start if this is less than it needs, or more than the available memory.
+         The error message says what the minimum is, and how much would be optimal.
+
+      .. object:: neighbor
+
+         Limits for the packets a router keeps while it looks up a neighbor's MAC address.
+         With the ``inet`` underlay, the kernel does the lookup and its own settings apply.
+
+         The lookup takes a few milliseconds. Packets sent to unresolved neighbors wait
+         in a queue for that time instead of being dropped. Without the queue, the first
+         packets sent to a neighbor are always lost. That costs a beacon interval at
+         every hop while a topology comes up, and it breaks anything that sends once and
+         waits, such as ``scion ping -c 1``, since nothing sends those packets again.
+
+         The router follows what the Linux neighbor subsystem does, and takes its
+         defaults from the kernel it runs on. It differs in four places:
+
+         * The kernel measures its queue in bytes and allocates memory as it goes.
+           The router counts packets and takes them from a pool it allocated at startup,
+           which is why ``queue_len`` and ``queue_total`` exist.
+         * The kernel ages unused entries out of its table.
+           The router only enforces ``cache_max``.
+         * The router sends no ARP or NDP itself. It sends one UDP packet to the discard
+           port of the address, which makes the kernel do the lookup.
+         * The kernel answers the sender with an ICMP error when it gives up on an address.
+           The router says nothing, it just counts the packets it drops and leaves
+           the sender to time out.
+
+         .. option:: queue_len = <int> (Default: 3)
+
+            How many packets are kept for one neighbor.
+            They are sent in the order they arrived.
+            When the queue is full, the oldest one is dropped to make room for the newest.
+            :rfc:`1122`, section 2.3.2.2 asks for at least one.
+
+         .. option:: queue_total = <int> (Default: 64)
+
+            How many packets a link keeps for all of its neighbors together.
+            This puts a ceiling on the buffers that someone sending to addresses that
+            never answer can tie up.
+
+         .. option:: cache_max = <int> (Default: net.ipv4.neigh.default.gc_thresh3)
+
+            How many neighbors a link remembers. When the table is full, an arbitrary entry
+            is dropped. Dropping a resolved neighbor costs a kernel lookup on next use, and
+            dropping an unresolved one loses its queued packets.
+
+            The default is read once at startup from
+            ``/proc/sys/net/ipv4/neigh/default/gc_thresh3``, or ``1024`` when that file cannot
+            be read. The IPv6 value is ignored, since the kernel's default is the same for both.
+
+         .. option:: probe_interval = <duration> (Default: net.ipv4.neigh.default.retrans_time_ms)
+
+            How long to wait before asking again for an address that has not answered.
+
+            The default is read once at startup from
+            ``/proc/sys/net/ipv4/neigh/default/retrans_time_ms``,
+            or ``1s`` when that file cannot be read.
+
+         .. option:: probe_attempts = <int> (Default: net.ipv4.neigh.default.mcast_solicit)
+
+            How many times an address is asked for before the router gives up and drops the
+            packets waiting for it. With ``probe_interval`` this sets the longest a packet
+            can wait. A packet that arrives after its sender gave up is of no use,
+            and it holds a buffer until then.
+
+            The default is read once at startup from
+            ``/proc/sys/net/ipv4/neigh/default/mcast_solicit``,
+            or ``3`` when that file cannot be read.
+
 .. _router-afxdp-prerequisites:
 
 AF_XDP Prerequisites
@@ -344,9 +356,13 @@ AF_XDP Prerequisites
 
 The ``afxdp`` underlay implementation requires:
 
-* **Linux 5.9 or later**: AF_XDP is a Linux-specific API. Only router builds for Linux on
-  amd64 and arm64 include the ``afxdp`` implementation. Other builds use ``inet`` even if
-  ``afxdp`` is preferred.
+* **Linux 5.15, Linux 6.0 or later, or RHEL 9.2 or later**: We recommend a current `longterm kernel
+  <https://www.kernel.org/category/releases.html>`_. The router doesn't start on older kernels or on
+  5.16 to 5.19, because most of them lose packets or corrupt them (`CVE-2022-49972
+  <https://www.cve.org/CVERecord?id=CVE-2022-49972>`_).
+
+  Only router builds for Linux on amd64 and arm64 include the ``afxdp`` implementation. Other
+  builds use ``inet`` even if ``afxdp`` is preferred.
 
 * **Linux capabilities**: The following capabilities must be granted to the router process:
 
@@ -377,11 +393,9 @@ The ``afxdp`` underlay implementation requires:
 
   Repeat the ``setcap`` command after upgrading or replacing the executable.
 
-* **Locked memory**: Each NIC queue in use gets an AF_XDP socket with
-  ``num_frames * frame_size`` bytes of UMEM, 8 MiB by default. Unless the process has
-  ``CAP_IPC_LOCK``, this counts against ``RLIMIT_MEMLOCK``, and sockets past the limit fail
-  to open with ``ENOBUFS``. Grant ``CAP_IPC_LOCK`` or raise the limit, e.g. with
-  ``LimitMEMLOCK``.
+* **Locked memory**: The router needs 8 MiB of locked memory for each NIC queue in use, and is
+  faster if it can have twice as much. Grant ``CAP_IPC_LOCK`` or raise the limit, e.g. with
+  ``LimitMEMLOCK``. See :ref:`router-afxdp-memory`.
 
 * **Neighbors on the same link**: The ``afxdp`` underlay resolves each destination's MAC
   address itself and never sends through a gateway. Remote routers and internal end hosts
@@ -404,12 +418,70 @@ The ``afxdp`` underlay implementation requires:
   If the driver does not support zero-copy, the implementation falls back to
   copy mode (``XDP_COPY``) and logs it. Copy mode works with any NIC driver that supports XDP
   but achieves lower performance due to the additional data copy between kernel and userspace.
+  The router always uses copy mode for NICs with the ``igb`` driver. That has supported zero-copy
+  since Linux 6.14, but corrupts packets under load.
+
+  From Linux 6.11 on, NICs in zero-copy mode can also compute the UDP checksums of IPv6 packets, if
+  their driver supports it.
 
 * **Hugepages** (optional): For best performance, 2 MB hugepages should be available for UMEM
-  allocation. The underlay automatically falls back to normal pages if hugepages are unavailable.
+  allocation, 4 for each NIC queue in use. If there are too few, the router uses normal pages.
 
 If the kernel or capability requirements are not met, the router does not fall back to the
 ``inet`` underlay. It fails to start instead.
+
+.. _router-afxdp-memory:
+
+AF_XDP Memory
+-------------
+
+Each NIC queue in use gets an AF_XDP socket with ``num_frames * frame_size`` bytes of memory for
+packets (UMEM), 8 MiB by default.
+
+The sockets share their memory, so that a packet can leave through another one without being copied.
+But for each socket, the kernel needs up to 152 bytes per frame of the memory that it shares. With
+twice as many sockets, that's four times as much memory.
+
+If this exceeds :option:`router.afxdp.max_memory <router-conf-toml max_memory>` or the available
+memory, the router divides the sockets into groups that don't share memory with each other. It makes
+as few groups as possible. Packets that go from one group to another are copied once. That mostly
+affects packets to local end hosts, since they all leave through one queue. Otherwise, each group
+usually has queues of all NICs.
+
+For example, this is what a router with 49 sockets needs: 24 each for two external NICs, and one for
+the internal interface.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Groups
+     - Memory
+   * - 1 (optimal)
+     - 2.1 GB
+   * - 2
+     - 1.4 GB
+   * - 4
+     - 1.0 GB
+   * - 49 (minimum)
+     - 0.7 GB
+
+When the router starts, it logs the number of groups and how much memory it expects to need at most.
+That covers packets, sockets and the router itself, but not what NIC drivers need.
+With ``"auto"``, the router uses as much of the available memory as it can benefit from. So set a
+limit if other programs on the machine may need more later.
+
+If the router needs too much memory, use fewer NIC queues (``ethtool -L``, or the options
+``rx_queues`` and ``tx_queues``), or decrease ``num_frames``.
+
+A group never has more than 4 GiB for packets. Otherwise, some kernels before Linux 6.14 would
+corrupt them (`CVE-2025-21997 <https://www.cve.org/CVERecord?id=CVE-2025-21997>`_).
+
+Unless the router has ``CAP_IPC_LOCK``, UMEM counts against ``RLIMIT_MEMLOCK``. If the limit is
+lower than what all sockets need together, the router doesn't start. If it is less than twice as
+high, they don't share memory, because the kernel locks shared memory twice if only some of the
+sockets use zero-copy. Everything still works, but the router copies all packets that leave through
+another socket than they came from, and logs what limit it would take. The limit applies to all
+processes of a user together.
 
 .. _router-afxdp-options:
 
@@ -449,8 +521,8 @@ All fields are optional, and unknown fields are rejected. This example uses ever
    }
 
 Only ``rx_queues`` and ``tx_queues`` are per link. The other fields apply to every socket
-opened from then on, so later links inherit them unless they set their own. Links that share
-a NIC queue share its socket, which keeps the settings it was opened with. The internal
+that a link adds from then on, so later links inherit them unless they set their own. Links that
+share a NIC queue share its socket, which keeps the settings of the first one. The internal
 interface is configured first, with the defaults.
 
 .. program:: router-afxdp-options
@@ -496,9 +568,12 @@ interface is configured first, with the defaults.
    Prefer 2 MB hugepages for UMEM allocation. Falls back to normal pages if
    hugepages are not available.
 
+   Sockets that :ref:`share memory <router-afxdp-memory>` get either hugepages for all of it or
+   none, and none if any of them has this set to ``false``.
+
 .. option:: num_frames = <uint32> (Default: 4096)
 
-   Total number of UMEM frames. Must be a power of two and at least
+   Number of UMEM frames per socket. Must be a power of two and at least
    ``rx_size + tx_size``.
 
    Each frame holds one packet. The total UMEM memory
@@ -514,6 +589,9 @@ interface is configured first, with the defaults.
    Each frame must be large enough to hold a full SCION packet including the
    underlay (Ethernet, IP, and UDP) headers. The default of 2048 is sufficient for
    standard MTU traffic.
+
+   If sockets that :ref:`share memory <router-afxdp-memory>` have different frame sizes, all of
+   them use the largest.
 
 .. option:: rx_size = <uint32> (Default: 2048)
 

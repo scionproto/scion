@@ -17,6 +17,7 @@
 package afxdpudpip
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,62 +62,6 @@ type connectionKey struct {
 	queueID uint32
 }
 
-// ConnOpener is an interface to enable unit testing of
-// this specific underlay implementation.
-type ConnOpener interface {
-	// Open creates an AF_XDP socket on the given interface and queue.
-	Open(
-		ifIndex int, queueID uint32,
-		xdpInterface *afxdp.Interface,
-	) (*afxdp.Socket, error)
-}
-
-// udpOpener is the default ConnOpener: opens an AF_XDP socket.
-type udpOpener struct {
-	preferZerocopy  bool
-	preferHugepages bool
-	numFrames       uint32
-	frameSize       uint32
-	rxSize          uint32
-	txSize          uint32
-	cqSize          uint32
-	batchSize       uint32
-}
-
-func (uo udpOpener) Open(
-	ifIndex int, queueID uint32, xdpInterface *afxdp.Interface,
-) (*afxdp.Socket, error) {
-	conf := afxdp.SocketConfig{
-		QueueID:   queueID,
-		NumFrames: uo.numFrames,
-		FrameSize: uo.frameSize,
-		RxSize:    uo.rxSize,
-		TxSize:    uo.txSize,
-		CqSize:    uo.cqSize,
-		BatchSize: uo.batchSize,
-	}
-
-	socket, err := afxdp.Open(conf, xdpInterface, uo.preferHugepages, uo.preferZerocopy)
-	if err != nil {
-		return nil, serrors.Wrap("opening AF_XDP socket", err)
-	}
-
-	if uo.preferZerocopy && !socket.IsZerocopy() {
-		log.Info("AF_XDP zerocopy not supported, falling back to copy mode",
-			"queue", queueID)
-	}
-	if uo.preferHugepages && !socket.IsHugepages() {
-		log.Info("AF_XDP hugepages not available, falling back to normal pages",
-			"queue", queueID)
-	}
-	log.Debug("Opened AF_XDP socket",
-		"queue", queueID,
-		"zerocopy", socket.IsZerocopy(),
-		"hugepages", socket.IsHugepages(),
-		"csum_offload", socket.IsCsumOffload())
-	return socket, nil
-}
-
 // underlay implements [router.Underlay] with AF_XDP sockets.
 // ARP/NDP is handled by the kernel via XDP_PASS in the sockfilter eBPF program.
 type underlay struct {
@@ -130,7 +75,10 @@ type underlay struct {
 	// Multiple connections on the same NIC share one XDP interface.
 	allInterfaces map[int]*afxdp.Interface
 	// connOpener is a [udpOpener], except in unit tests.
-	connOpener        ConnOpener
+	connOpener ConnOpener
+	// socketConf applies to connections created from now on.
+	socketConf        socketConfig
+	maxMemory         uint64 // See [router.RunConfig].
 	svc               *router.Services[netip.AddrPort]
 	receiveBufferSize int
 	sendBufferSize    int
@@ -148,7 +96,9 @@ type udpLink interface {
 	router.Link
 	start(ctx context.Context, procQs []chan *router.Packet, pool router.PacketPool)
 	stop()
-	receive(p *router.Packet)
+	// receive takes a packet from a connection. It returns false
+	// if it had to drop the packet because the processors can't keep up.
+	receive(p *router.Packet) bool
 }
 
 func init() {
@@ -166,14 +116,16 @@ func (underlayProvider) New(runConfig router.RunConfig) router.Underlay {
 		allLinks:       make(map[netip.AddrPort]udpLink),
 		allConnections: make(map[connectionKey]*udpConnection),
 		allInterfaces:  make(map[int]*afxdp.Interface),
-		connOpener:     udpOpener{preferZerocopy: true, preferHugepages: true},
+		connOpener:     udpOpener{},
+		socketConf:     socketConfig{preferZerocopy: true, preferHugepages: true},
+		maxMemory:      runConfig.AFXDP.MaxMemory,
 		svc:            router.NewServices[netip.AddrPort](),
 		neighborConf: NeighborConfig{
-			QueueLen:      runConfig.Neighbor.QueueLen,
-			QueueTotal:    runConfig.Neighbor.QueueTotal,
-			CacheMax:      runConfig.Neighbor.CacheMax,
-			ProbeInterval: runConfig.Neighbor.ProbeInterval,
-			ProbeAttempts: runConfig.Neighbor.ProbeAttempts,
+			QueueLen:      runConfig.AFXDP.Neighbor.QueueLen,
+			QueueTotal:    runConfig.AFXDP.Neighbor.QueueTotal,
+			CacheMax:      runConfig.AFXDP.Neighbor.CacheMax,
+			ProbeInterval: runConfig.AFXDP.Neighbor.ProbeInterval,
+			ProbeAttempts: runConfig.AFXDP.Neighbor.ProbeAttempts,
 		}.withDefaults(),
 		receiveBufferSize: runConfig.ReceiveBufferSize,
 		sendBufferSize:    runConfig.SendBufferSize,
@@ -193,56 +145,34 @@ func (u *underlay) NumConnections() int {
 }
 
 func (u *underlay) Headroom() int {
-	// Enough headroom for ethernet + max(ip) + udp headers on outgoing packets.
-	// For internal links, setRemoteAddr stores dst IP + dst port (16 + 2 bytes
-	// for IPv6) in the headroom via packet.HeadBytes.
-	return headers.LenEth + headers.LenIPv6 + headers.LenUDP + net.IPv6len + 2
+	// Enough headroom for TX metadata + ethernet + max(ip) + udp headers
+	// on outgoing packets.
+	// For internal links, setRemoteAddr stores dst IP + dst port
+	// (16 + 2 bytes for IPv6) in the headroom via packet.HeadBytes.
+	return afxdp.TxMetadataLen + headers.LenEth + headers.LenIPv6 + headers.LenUDP +
+		net.IPv6len + 2
 }
 
-// applyPreferences updates the connOpener with preferences from the given options.
-// The changes apply to every connection opened later, for any link.
-// Only affects udpOpener; test openers are left untouched. Caller must hold u.lock.
+// applyPreferences updates the socket configuration with the given options.
+// The changes apply to every connection created later, for any link.
+// Caller must hold u.lock.
 func (u *underlay) applyPreferences(opts Options) {
-	opener, ok := u.connOpener.(udpOpener)
-	if !ok {
-		return
+	conf := &u.socketConf
+	conf.preferZerocopy = orDefault(opts.PreferZerocopy, conf.preferZerocopy)
+	conf.preferHugepages = orDefault(opts.PreferHugepages, conf.preferHugepages)
+	conf.NumFrames = orDefault(opts.NumFrames, conf.NumFrames)
+	conf.FrameSize = orDefault(opts.FrameSize, conf.FrameSize)
+	conf.RxSize = orDefault(opts.RxSize, conf.RxSize)
+	conf.TxSize = orDefault(opts.TxSize, conf.TxSize)
+	conf.CqSize = orDefault(opts.CqSize, conf.CqSize)
+	conf.BatchSize = orDefault(opts.BatchSize, conf.BatchSize)
+}
+
+func orDefault[T any](v *T, def T) T {
+	if v == nil {
+		return def
 	}
-	changed := false
-	if opts.PreferZerocopy != nil {
-		opener.preferZerocopy = *opts.PreferZerocopy
-		changed = true
-	}
-	if opts.PreferHugepages != nil {
-		opener.preferHugepages = *opts.PreferHugepages
-		changed = true
-	}
-	if opts.NumFrames != nil {
-		opener.numFrames = *opts.NumFrames
-		changed = true
-	}
-	if opts.FrameSize != nil {
-		opener.frameSize = *opts.FrameSize
-		changed = true
-	}
-	if opts.RxSize != nil {
-		opener.rxSize = *opts.RxSize
-		changed = true
-	}
-	if opts.TxSize != nil {
-		opener.txSize = *opts.TxSize
-		changed = true
-	}
-	if opts.CqSize != nil {
-		opener.cqSize = *opts.CqSize
-		changed = true
-	}
-	if opts.BatchSize != nil {
-		opener.batchSize = *opts.BatchSize
-		changed = true
-	}
-	if changed {
-		u.connOpener = opener
-	}
+	return *v
 }
 
 func (u *underlay) SetDispatchPorts(start, end, redirect uint16) {
@@ -286,11 +216,15 @@ func (u *underlay) DelSvc(svc addr.SVC, host addr.Host, port uint16) error {
 // Start activates all connections and links.
 func (u *underlay) Start(
 	ctx context.Context, pool router.PacketPool, procQs []chan *router.Packet,
-) {
+) error {
 	u.lock.Lock()
 	if len(procQs) == 0 {
 		u.lock.Unlock()
-		return
+		return nil
+	}
+	if err := u.openSockets(pool); err != nil {
+		u.lock.Unlock()
+		return err
 	}
 	connSnapshot := slices.Collect(maps.Values(u.allConnections))
 	linkSnapshot := slices.Collect(maps.Values(u.allLinks))
@@ -310,8 +244,43 @@ func (u *underlay) Start(
 	for _, c := range connSnapshot {
 		c.start(u.batchSize, pool)
 	}
+	return nil
 }
 
+// openSockets opens all sockets that are still missing.
+// That has to wait until all connections exist, since a shared UMEM can't grow.
+// Caller must hold u.lock.
+func (u *underlay) openSockets(pool router.PacketPool) error {
+	keys := slices.SortedFunc(maps.Keys(u.allConnections), func(a, b connectionKey) int {
+		return cmp.Or(
+			cmp.Compare(a.ifIndex, b.ifIndex),
+			cmp.Compare(a.queueID, b.queueID),
+		)
+	})
+	var conns []*udpConnection
+	for _, key := range keys {
+		if c := u.allConnections[key]; c.socket == nil {
+			conns = append(conns, c)
+		}
+	}
+	groups, err := groupConnections(
+		conns, u.connOpener, u.maxMemory, baseMemory+pool.Memory())
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
+		if err := group.open(u.connOpener, pool); err != nil {
+			for _, c := range conns {
+				c.closeSocket()
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// Stop stops all connections and links. The UMEM stays mapped
+// because processors may still be working on its packets.
 func (u *underlay) Stop() {
 	// Held through teardown to block the stats collector.
 	u.lock.Lock()
@@ -333,7 +302,7 @@ func (u *underlay) Stop() {
 }
 
 // receivePacket updates input metrics, hashes the packet to a processor queue,
-// and enqueues it.
+// and enqueues it. It returns false if that queue is full.
 func receivePacket(
 	p *router.Packet,
 	link router.Link,
@@ -341,7 +310,7 @@ func receivePacket(
 	procQs []chan *router.Packet,
 	seed uint32,
 	pool router.PacketPool,
-) {
+) bool {
 	sc := router.ClassOfSize(len(p.RawPacket))
 	metrics[sc].InputPacketsTotal.Inc()
 	metrics[sc].InputBytesTotal.Add(float64(len(p.RawPacket)))
@@ -350,16 +319,18 @@ func receivePacket(
 		log.Debug("Error while computing procID", "err", err)
 		pool.Put(p)
 		metrics[sc].DroppedPacketsInvalid.Inc()
-		return
+		return true
 	}
 
 	p.Link = link
 
 	select {
 	case procQs[procID] <- p:
+		return true
 	default:
 		pool.Put(p)
 		metrics[sc].DroppedPacketsBusyProcessor.Inc()
+		return false
 	}
 }
 
@@ -546,7 +517,7 @@ func (u *underlay) getUdpConnections(
 									"queue", qID)
 								c, err = newUdpConnection(
 									intf, qID, qSize,
-									u.connOpener, xi, metrics,
+									u.socketConf, xi, metrics,
 								)
 								if err != nil {
 									return nil, nil, err

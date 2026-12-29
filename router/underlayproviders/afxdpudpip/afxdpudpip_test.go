@@ -30,6 +30,8 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/scionproto/scion/private/underlay/checksum"
 	"github.com/scionproto/scion/router"
 	"github.com/scionproto/scion/router/underlayproviders/afxdpudpip/internal/headers"
@@ -236,26 +238,19 @@ func staticNeighborCache(ip netip.Addr, mac [6]byte) *neighborCache {
 	}
 }
 
+// newTestPacket returns a packet like those from the router's own pool.
 func newTestPacket(t *testing.T, payload []byte) *router.Packet {
 	t.Helper()
 
-	var pkt router.Packet
-	pktv := reflect.ValueOf(&pkt).Elem()
-	bufferField := pktv.FieldByName("buffer")
-	bufferPtr := reflect.New(bufferField.Type().Elem())
-	reflect.NewAt(bufferField.Type(), unsafe.Pointer(bufferField.UnsafeAddr())).
-		Elem().Set(bufferPtr)
-
-	buffer := bufferPtr.Elem().Slice(0, bufferPtr.Elem().Len()).Interface().([]byte)
-	headroom := headers.LenEth + headers.LenIPv6 + headers.LenUDP + net.IPv6len + 2
-	if headroom+len(payload) > len(buffer) {
-		t.Fatalf("payload too large: headroom=%d payload=%d buffer=%d",
-			headroom, len(payload), len(buffer))
-	}
-
-	pkt.RawPacket = buffer[headroom : headroom+len(payload)]
+	buffer := make([]byte, 9000)
+	headroom := new(underlay).Headroom()
+	require.LessOrEqual(t, headroom+len(payload), len(buffer))
+	pkt := &router.Packet{RawPacket: buffer[headroom:][:len(payload)]}
 	copy(pkt.RawPacket, payload)
-	return &pkt
+
+	bufferField := reflect.ValueOf(pkt).Elem().FieldByName("buffer")
+	*(**byte)(unsafe.Pointer(bufferField.UnsafeAddr())) = &buffer[0]
+	return pkt
 }
 
 func diffDump(t *testing.T, label string, want, got []byte) {

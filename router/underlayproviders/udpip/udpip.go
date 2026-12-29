@@ -166,11 +166,11 @@ func (u *underlay) DelSvc(svc addr.SVC, host addr.Host, port uint16) error {
 // sized according to the number of connections that will be started.
 func (u *underlay) Start(
 	ctx context.Context, pool router.PacketPool, procQs []chan *router.Packet,
-) {
+) error {
 	u.mu.Lock()
 	if len(procQs) == 0 {
 		// Pointless to run without any processor of incoming traffic
-		return
+		return nil
 	}
 	connSnapshot := slices.Clone(u.allConnections)
 	linkSnapshot := slices.Collect(maps.Values(u.allLinks))
@@ -184,6 +184,7 @@ func (u *underlay) Start(
 	for _, c := range connSnapshot {
 		c.start(u.batchSize, pool)
 	}
+	return nil
 }
 
 func (u *underlay) Stop() {

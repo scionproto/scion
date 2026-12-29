@@ -38,6 +38,36 @@ const (
 	netdevXskFlagsTxChecksum = 1 << 1
 )
 
+// checkZerocopy returns an error if the driver's zero-copy support is known to be broken.
+//
+// igb (zero-copy since Linux 6.14) redelivers frames it no longer owns
+// when the fill ring runs dry, and truncates packets to 1024 bytes
+// with the default frame size.
+func checkZerocopy(iface string) error {
+	driver, err := driverName(iface)
+	if err != nil {
+		return nil // Not all drivers report a name.
+	}
+	if driver == "igb" {
+		return errors.New("the igb driver corrupts packets with zero-copy")
+	}
+	return nil
+}
+
+// driverName returns the name of the driver, as shown by ethtool -i.
+func driverName(iface string) (string, error) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return "", fmt.Errorf("opening socket: %w", err)
+	}
+	defer unix.Close(fd)
+	info, err := unix.IoctlGetEthtoolDrvinfo(fd, iface)
+	if err != nil {
+		return "", fmt.Errorf("querying driver info: %w", err)
+	}
+	return unix.ByteSliceToString(info.Driver[:]), nil
+}
+
 // queryTxChecksumOffload reports whether the kernel advertises AF_XDP TX checksum
 // support for the given netdevice via the netdev generic-netlink family.
 func queryTxChecksumOffload(ifIndex int) (bool, error) {

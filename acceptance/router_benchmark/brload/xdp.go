@@ -68,7 +68,7 @@ func (p *pacer) acquire(want int) int {
 // txWorker is the state of one goroutine that sends on one AF_XDP socket
 // bound to one NIC TX queue.
 type txWorker struct {
-	sock        *afxdp.Socket
+	sock        *afxdp.TxSocket
 	cpu         int
 	numStreams  uint32
 	startStream uint32
@@ -190,9 +190,8 @@ func newXdpSenderMulti(devName string, templates [][]byte, cfg xdpConfig) (*xdpS
 
 	for i := range txQueues {
 		queueID := uint32(cfg.firstQueue + i)
-		sock, err := afxdp.Open(afxdp.SocketConfig{
+		sock, err := afxdp.OpenTx(afxdp.SocketConfig{
 			QueueID:   queueID,
-			TxOnly:    true,
 			NumFrames: cfg.numFrames,
 			FrameSize: cfg.frameSize,
 			TxSize:    cfg.txRing,

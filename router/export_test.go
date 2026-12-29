@@ -69,7 +69,7 @@ func newMockLink(ingress uint16) Link { return &MockLink{ifID: ingress} }
 func NewPacket(raw []byte, src, dst *net.UDPAddr, ingress, egress uint16) *Packet {
 	pktBuf := &([bufSize]byte{})
 	p := Packet{
-		buffer:    pktBuf,
+		buffer:    &pktBuf[0],
 		RawPacket: pktBuf[minHeadroom:],
 		egress:    egress,
 		Link:      newMockLink(ingress),

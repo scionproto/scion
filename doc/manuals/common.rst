@@ -377,6 +377,15 @@ The long duration units are simple factors, not calendar offsets:
 - ``w`` is always 7 days
 - ``y`` is always 365 days
 
+.. _common-conf-size:
+
+Size Format
+===========
+
+Sizes are strings with a number and a unit, such as ``"300MB"`` or ``"1.5GiB"``.
+The units are ``B``, ``kB``, ``MB``, ``GB``, ``TB``, ``KiB``, ``MiB``, ``GiB`` and ``TiB``.
+Their case doesn't matter. Without a unit, the number is in bytes.
+
 .. _common-http-api:
 
 HTTP API

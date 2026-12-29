@@ -44,17 +44,27 @@ func makeTestPool(t *testing.T, size int) router.PacketPool {
 	f := reflect.ValueOf(&p).Elem().FieldByName("pool")
 	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).
 		Elem().Set(reflect.MakeChan(f.Type(), size))
+	f = reflect.ValueOf(&p).Elem().FieldByName("framePools")
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).
+		Elem().Set(reflect.New(f.Type().Elem()))
 	return p
 }
 
-// newTestMetrics fills in the counters that the packet drop path touches.
-// A drop would otherwise panic on a nil counter.
+// newTestMetrics fills in the counters that the tests touch. Nil ones would panic.
 func newTestMetrics() *router.InterfaceMetrics {
+	counter := func(name string) prometheus.Counter {
+		return prometheus.NewCounter(prometheus.CounterOpts{Name: name})
+	}
 	m := new(router.InterfaceMetrics)
 	for sc := range m {
+		m[sc].InputPacketsTotal = counter("test_input_packets")
+		m[sc].InputBytesTotal = counter("test_input_bytes")
+		m[sc].DroppedPacketsInvalid = counter("test_invalid")
+		m[sc].DroppedPacketsBusyProcessor = counter("test_busy_processor")
 		for tt := range m[sc].DroppedPacketsBusyForwarder {
-			m[sc].DroppedPacketsBusyForwarder[tt] = prometheus.NewCounter(
-				prometheus.CounterOpts{Name: "test_dropped"})
+			m[sc].DroppedPacketsBusyForwarder[tt] = counter("test_dropped")
+			m[sc].Output[tt].OutputPacketsTotal = counter("test_output_packets")
+			m[sc].Output[tt].OutputBytesTotal = counter("test_output_bytes")
 		}
 	}
 	return m
@@ -196,8 +206,8 @@ func TestLookupNeighborDrops(t *testing.T) {
 	assert.Equal(t, 2.0, dropped())
 }
 
-// TestNeighborCacheEviction checks that the table stops growing. Without a bound
-// a sender aiming at addresses that never resolve grows it forever.
+// TestNeighborCacheEviction checks that the table stops growing.
+// Without a bound a sender aiming at addresses that never resolve grows it forever.
 func TestNeighborCacheEviction(t *testing.T) {
 	cache := &neighborCache{
 		pool:         makeTestPool(t, 8),

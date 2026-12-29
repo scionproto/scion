@@ -142,13 +142,14 @@ const (
 // size-aligned. We want to fit neatly into cache lines, so we need to fit in 64 bytes. The padding
 // required to occupy exactly 64 bytes depends on the architecture.
 type Packet struct {
-	// The useful part of the raw packet at a point in time (i.e. a slice of the full buffer).  It
-	// can be any portion of the full buffer; not necessarily the start. This code maintains the
+	// The useful part of the raw packet at a point in time (i.e. a slice of the full buffer).
+	// It can be any portion of the full buffer; not necessarily the start. This code maintains the
 	// invariant that RawPacket always represents the portion of a packet that immediately follows
 	// any underlay provider header. See also dataplane.underlayHeadroom.
 	RawPacket []byte
-	// The entire packet buffer. We don't need it as a slice; we know its size.
-	buffer *[bufSize]byte
+	// The start of the packet buffer. The end is where the capacity of RawPacket ends.
+	// See wholeBuffer.
+	buffer *byte
 	// The source address during ingest and the destination during forwarding. We never need both
 	// src and dst at the same time. The real type is only known to underlay provider that sets it.
 	RemoteAddr unsafe.Pointer
@@ -161,8 +162,11 @@ type Packet struct {
 	// The type of traffic. This is used for metrics at the forwarding stage, but is most
 	// economically determined at the processing stage. So store it here. It's 2 bytes long.
 	TrafficType trafficType
-	// Pad to 64 bytes. For 64bit arch, add 1 byte. For 32bit arch, add 29 bytes.
-	_ [1 + is32bit*28]byte
+	// Pad to 64 bytes. For 32bit arch, add 28 bytes. This can't be the last field:
+	// on 64bit arch, Go would pad the trailing zero-size array.
+	_ [is32bit * 28]byte
+	// The FramePool that owns the buffer, or 0 if it's one of the router's own.
+	framePool uint8
 }
 
 // Keep this 4 bytes long. See comment for packet.
@@ -179,18 +183,27 @@ const (
 )
 
 // initPacket configures the given blank packet (and returns it, for convenience).
-func (p *Packet) init(buffer *[bufSize]byte) *Packet {
-	p.buffer = buffer
-	p.RawPacket = p.buffer[:]
+func (p *Packet) init(buffer []byte) *Packet {
+	p.buffer = &buffer[0]
+	p.RawPacket = buffer
 	return p
+}
+
+// wholeBuffer returns the entire packet buffer, wherever RawPacket starts.
+func (p *Packet) wholeBuffer() []byte {
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(p.RawPacket))) -
+		uintptr(unsafe.Pointer(p.buffer))
+	return unsafe.Slice(p.buffer, int(start)+cap(p.RawPacket))
 }
 
 // reset() makes the packet ready to receive a new underlay message. We adjust the RawPacket slice
 // relative to the buffer, so there's enough headroom for any underlay headers.
 func (p *Packet) reset(headroom int) {
 	*p = Packet{
-		buffer:    p.buffer,            // keep the buffer
-		RawPacket: p.buffer[headroom:], // restore the full packet capacity (minus headroom).
+		buffer:    p.buffer, // keep the buffer
+		framePool: p.framePool,
+		// restore the full packet capacity (minus headroom).
+		RawPacket: p.wholeBuffer()[headroom:],
 	}
 	// Everything else is reset to zero value.
 }
@@ -201,11 +214,12 @@ func (p *Packet) reset(headroom int) {
 // is *not* modified. This method panics if n is greater than the available headroom in the packet
 // buffer.
 func (p *Packet) WithHeader(n int) []byte {
-	start := len(p.buffer) - cap(p.RawPacket) // Where RawPacket starts in the buffer
-	end := start + len(p.RawPacket)           // Where RawPacket ends in the buffer
+	buffer := p.wholeBuffer()
+	start := len(buffer) - cap(p.RawPacket) // Where RawPacket starts in the buffer
+	end := start + len(p.RawPacket)         // Where RawPacket ends in the buffer
 
 	// n>start is a panicable offense.
-	return p.buffer[start-n : end]
+	return buffer[start-n : end]
 }
 
 // HeadBytes returns a slice of bytes of the requested size borrowed from the head of the packet
@@ -213,16 +227,24 @@ func (p *Packet) WithHeader(n int) []byte {
 // egress; should the same underlay perform both operations. The data is protected against
 // overwrites provided that the value of n is counted in the underlay's headroom requirements.
 func (p *Packet) HeadBytes(n int) []byte {
-	return p.buffer[0:n]
+	return p.wholeBuffer()[0:n]
+}
+
+// FramePoolID returns the ID of the [FramePool] that owns the packet's buffer,
+// or 0 if it's one of the router's own.
+func (p *Packet) FramePoolID() uint8 {
+	return p.framePool
 }
 
 // PacketPool allocates and resets packets. There is one packet pool per instance of the dataplane,
 // shared between all its underlay instances. This structure can be shared by copying (and doing so
-// is more efficient) because headroom is never changed after construction and channel is a
-// reference type.
+// is more efficient) because headroom is never changed after construction and the other fields are
+// reference types.
 type PacketPool struct {
 	pool     chan *Packet
 	headroom int
+	// For packets in the memory of an underlay. See NewFramePool.
+	framePools *framePools
 }
 
 // Get fetches a packet from the pool and returns it initialized with the proper headroom. That is,
@@ -236,8 +258,12 @@ func (p *PacketPool) Get() *Packet {
 	return pkt
 }
 
-// Put returns the given packet to the pool.
+// Put returns the given packet to the pool that it came from, which may be a [FramePool].
 func (p *PacketPool) Put(pkt *Packet) {
+	if pkt.framePool != 0 {
+		p.framePools.byID[pkt.framePool].put(pkt)
+		return
+	}
 	p.pool <- pkt
 }
 
@@ -246,10 +272,19 @@ func (p *PacketPool) ResetPacket(pkt *Packet) {
 	pkt.reset(p.headroom)
 }
 
+// Memory returns how many bytes the pool's own buffers take up.
+func (p *PacketPool) Memory() uint64 {
+	return uint64(cap(p.pool)) * bufSize
+}
+
 // makePacketPool creates a packetpool of size poolSize, that configures packet buffers with the
 // given headroom. The pool is initially empty. Packets must be added separately.
 func makePacketPool(poolSize, headroom int) PacketPool {
-	return PacketPool{pool: make(chan *Packet, poolSize), headroom: headroom}
+	return PacketPool{
+		pool:       make(chan *Packet, poolSize),
+		headroom:   headroom,
+		framePools: new(framePools),
+	}
 }
 
 // DataPlane contains a SCION Border Router's forwarding logic. It reads packets
@@ -718,8 +753,14 @@ type RunConfig struct {
 	ReceiveBufferSize     int
 	SendBufferSize        int
 	PreferredUnderlays    map[string]string
-	// Neighbor bounds what an underlay holds while it resolves MAC addresses.
-	// Only underlays that resolve addresses themselves read it.
+	AFXDP                 AFXDPConfig
+}
+
+// AFXDPConfig configures the udpip:afxdp underlay. Others ignore it.
+type AFXDPConfig struct {
+	// MaxMemory is the most memory to use in bytes. 0 means all that's available.
+	MaxMemory uint64
+	// Neighbor bounds what the underlay holds while it resolves MAC addresses.
 	Neighbor NeighborConfig
 }
 
@@ -760,8 +801,12 @@ func (d *dataPlane) Run(ctx context.Context) error {
 	d.initPacketPool(processorQueueSize)
 	procQs, slowQs := d.initQueues(processorQueueSize)
 	d.setRunning()
-	for _, u := range d.underlays {
-		u.Start(ctx, d.packetPool, procQs)
+	for name, u := range d.underlays {
+		if err := u.Start(ctx, d.packetPool, procQs); err != nil {
+			d.mtx.Unlock()
+			d.Shutdown()
+			return serrors.Wrap("starting underlay", err, "underlay", name)
+		}
 	}
 	for i := range d.RunConfig.NumProcessors {
 		go func(i int) {
@@ -808,7 +853,7 @@ func (d *dataPlane) initPacketPool(processorQueueSize int) {
 	pktBuffers := make([][bufSize]byte, poolSize)
 	pktStructs := make([]Packet, poolSize)
 	for i := range poolSize {
-		d.packetPool.Put(pktStructs[i].init(&pktBuffers[i]))
+		d.packetPool.Put(pktStructs[i].init(pktBuffers[i][:]))
 	}
 }
 
@@ -2350,9 +2395,10 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 		// There is headroom built into the packet buffer so we can wrap the whole packet into a new
 		// one without copying it. We need to reclaim that headroom so we can prepend. We can figure
 		// the current headroom, even if it was changed, by comparing the capacity of the slice with
-		// our constant buffer size.
+		// the buffer size. Frames of a [FramePool] may be smaller than ours, but fit any SCMP.
+		buffer := p.pkt.wholeBuffer()
 		quoteLen := len(p.pkt.RawPacket)
-		headroom := len(p.pkt.buffer) - cap(p.pkt.RawPacket)
+		headroom := len(buffer) - cap(p.pkt.RawPacket)
 		hdrLen := slayers.CmnHdrLen + scionL.AddrHdrLen() + scionL.Path.Len() +
 			slayers.ScmpHeaderSize(scmpH.TypeCode.Type())
 
@@ -2379,9 +2425,9 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 			}
 		} else {
 			// Serialize in front of the quoted packet. The quoted packet must be included in the
-			// serialize buffer before we pack the SCMP header in front of it. AppendBytes will do
-			// that; it exposes the underlying buffer but doesn't modify it.
-			p.pkt.RawPacket = p.pkt.buffer[0:(quoteLen + headroom)]
+			// serialize buffer before we pack the SCMP header in front of it.
+			// AppendBytes will do that; it exposes the underlying buffer but doesn't modify it.
+			p.pkt.RawPacket = buffer[0:(quoteLen + headroom)]
 			serBuf = NewSerializeProxyStart(p.pkt.RawPacket, headroom)
 			_, _ = serBuf.AppendBytes(quoteLen) // Implementation never fails.
 			err = scmpP.SerializeTo(&serBuf, sopts)
