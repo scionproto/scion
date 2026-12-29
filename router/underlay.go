@@ -73,8 +73,7 @@ type Link interface {
 // TODO(multi_underlay): The local internal address is explicitly a udpip underlay address as the
 // main router code as well as the entire end-host stack still assume that the internal network
 // underlay is always "udp/ip".
-type UnderlayProvider interface {
-
+type Underlay interface {
 	// SetConnOpener is a unit testing device: it allows the replacement of the function
 	// that opens new underlay connections. Underlay implementations can, at their
 	// choice, implement this properly, or panic if it is called. The opener can be anything
@@ -121,12 +120,13 @@ type UnderlayProvider interface {
 	// NewExternalLink returns a link that addresses a single remote AS at a unique underlay
 	// address. So, it is given an ifID and a underlay remote address at creation. Outgoing packets
 	// do not need an underlay destination as metadata. Incoming packets have a defined ingress
-	// ifID.
+	// ifID. The underlay defines the format of options, the link's options from the topology.
 	NewExternalLink(
 		qSize int,
 		bfd *bfd.Session,
 		local string,
 		remote string,
+		options string,
 		ifID uint16,
 		metrics *InterfaceMetrics,
 	) (Link, error)
@@ -134,12 +134,13 @@ type UnderlayProvider interface {
 	// NewSiblingLink returns a link that addresses any number of remote ASes via a single sibling
 	// router. So, it is not given an ifID at creation, but it is given a remote underlay address:
 	// that of the sibling router. Outgoing packets do not need an underlay destination as metadata.
-	// Incoming packets have no defined ingress ifID.
+	// Incoming packets have no defined ingress ifID. options are as for NewExternalLink.
 	NewSiblingLink(
 		qSize int,
 		bfd *bfd.Session,
 		local string,
 		remote string,
+		options string,
 		metrics *InterfaceMetrics,
 	) (Link, error)
 
@@ -149,5 +150,8 @@ type UnderlayProvider interface {
 	NewInternalLink(localAddr string, qSize int, metrics *InterfaceMetrics) (Link, error)
 }
 
-// NewProviderFn is a function that instantiates an underlay provider.
-type NewProviderFn func(batchSize, receiveBufferSize, sendBufferSize int) UnderlayProvider
+// UnderlayProvider creates [Underlay] instances.
+// A dataplane calls New once per underlay protocol.
+type UnderlayProvider interface {
+	New(runConfig RunConfig) Underlay
+}
