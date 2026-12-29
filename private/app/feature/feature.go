@@ -35,7 +35,7 @@ func Parse(input []string, featureSet any) error {
 	val := reflect.ValueOf(featureSet)
 	if !val.IsValid() || val.IsZero() {
 		return serrors.New("feature set must not be nil")
-	} else if val.Kind() != reflect.Ptr {
+	} else if val.Kind() != reflect.Pointer {
 		return serrors.New("feature set must be pointer")
 	}
 
@@ -82,7 +82,7 @@ func featureMap(featureSet any) map[string]int {
 		return nil
 	}
 	fields := val.Type()
-	if fields.Kind() == reflect.Ptr {
+	if fields.Kind() == reflect.Pointer {
 		fields = fields.Elem()
 	}
 	for i := range fields.NumField() {

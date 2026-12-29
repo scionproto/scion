@@ -135,7 +135,7 @@ type PartialStruct struct {
 func (m PartialStruct) Matches(x any) bool {
 	expect := reflect.ValueOf(m.Target)
 	unpack := func(v reflect.Value) reflect.Value { return v }
-	if expect.Kind() == reflect.Ptr {
+	if expect.Kind() == reflect.Pointer {
 		unpack = func(v reflect.Value) reflect.Value { return v.Elem() }
 		expect = expect.Elem()
 	}

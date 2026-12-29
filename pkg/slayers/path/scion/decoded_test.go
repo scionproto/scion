@@ -189,6 +189,32 @@ func TestEmptyDecodedReverse(t *testing.T) {
 	assert.Error(t, err)
 }
 
+var pathReverseOutOfRangeCases = map[string]struct {
+	currINF uint8
+	currHF  uint8
+}{
+	"CurrINF equal to NumINF": {currINF: 2, currHF: 4},
+	"CurrINF above NumINF":    {currINF: 3, currHF: 4},
+	"CurrHF equal to NumHops": {currINF: 1, currHF: 5},
+	"CurrHF above NumHops":    {currINF: 1, currHF: 63},
+}
+
+var pathReverseOutOfRangeInput = pathCase{
+	[]bool{true, false},
+	[][]uint16{{11, 12}, {13, 14, 15}},
+}
+
+func TestDecodedReverseOutOfRangeIndices(t *testing.T) {
+	for name, tc := range pathReverseOutOfRangeCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := mkDecodedPath(t, pathReverseOutOfRangeInput, tc.currINF, tc.currHF)
+			_, err := p.Reverse()
+			assert.Error(t, err)
+		})
+	}
+}
+
 func TestDecodedToRaw(t *testing.T) {
 	raw, err := decodedTestPath.ToRaw()
 	assert.NoError(t, err)

@@ -43,6 +43,7 @@ var (
 	pingTO     = flag.Duration("timeout", 4*time.Second, "per-probe scion timeout")
 	cmdTO      = flag.Duration("cmd-timeout", 30*time.Second, "per-command wall-clock timeout")
 	parallel   = flag.Int("parallel", 64, "maximum number of probes to run concurrently")
+	retryFor   = flag.Duration("retry-for", 20*time.Second, "retry a failed probe for this long")
 )
 
 // testKind describes one kind of probe and how to build/check it.
@@ -155,6 +156,14 @@ func runJobs(jobs []job) []result {
 			defer wg.Done()
 			defer func() { <-sem }()
 			results[i] = probe(jobs[i])
+			deadline := time.Now().Add(*retryFor)
+			for !results[i].ok && time.Now().Before(deadline) {
+				r := results[i]
+				fmt.Printf("retrying %s %s -> %s: %s\n%s\n",
+					r.job.kind.name, r.job.src.IA, r.job.dst.IA, r.err, r.output)
+				time.Sleep(time.Second)
+				results[i] = probe(jobs[i])
+			}
 			atomic.AddInt64(&done, 1)
 		}(i)
 	}

@@ -1,8 +1,7 @@
-# Scheduled version updates: npm only. Most JS vulnerabilities arrive as
-# transitive dependencies of @redocly/cli, so keeping the mgmtapi tools
-# current eliminates the alert churn in this ecosystem. Go and Python stay
-# security-updates-only: ecosystems absent from this file get no version
-# updates.
+# Scheduled version updates: npm and pip. Most vulnerabilities in these
+# ecosystems arrive as transitive dependencies, so keeping the tools current
+# reduces the alert churn. Go stays security-updates-only: ecosystems absent
+# from this file get no version updates.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -13,6 +12,20 @@ updates:
       prefix: "deps"
     groups:
       npm-tools:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: pip
+    directories:
+      - "/doc"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "deps"
+    groups:
+      pip-tools:
         patterns:
           - "*"
     ignore:

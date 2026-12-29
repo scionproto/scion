@@ -114,6 +114,17 @@ func TestEmptyRawReverse(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestRawReverseOutOfRangeIndices(t *testing.T) {
+	for name, tc := range pathReverseOutOfRangeCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			input := mkRawPath(t, pathReverseOutOfRangeInput, tc.currINF, tc.currHF)
+			_, err := input.Reverse()
+			assert.Error(t, err)
+		})
+	}
+}
+
 func TestRawToDecoded(t *testing.T) {
 	decoded, err := rawTestPath.ToDecoded()
 	assert.NoError(t, err)
