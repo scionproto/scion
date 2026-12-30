@@ -1,5 +1,5 @@
 // Copyright 2019 ETH Zurich, Anapaya Systems
-// Copyright 2023 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/scionproto/scion/pkg/log"
+	"github.com/scionproto/scion/pkg/private/bytesize"
 	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/private/util"
 	"github.com/scionproto/scion/private/config"
@@ -48,11 +49,78 @@ type RouterConfig struct {
 	BatchSize             int `toml:"batch_size,omitempty"`
 	BFD                   BFD `toml:"bfd,omitempty"`
 	// TODO: These two values were introduced to override the port range for
-	// configured router in the context of acceptance tests. However, this
-	// introduces two sources for the port configuration. We should remove this
-	// and adapt the acceptance tests.
+	// configured router in the context of acceptance tests.
+	// However, this introduces two sources for the port configuration.
+	// We should remove this and adapt the acceptance tests.
 	DispatchedPortStart *int `toml:"dispatched_port_start,omitempty"`
 	DispatchedPortEnd   *int `toml:"dispatched_port_end,omitempty"`
+	// PreferredUnderlays maps an underlay protocol to the implementation to use for it.
+	// A protocol without an entry gets its default implementation, "inet" for "udpip".
+	PreferredUnderlays map[string]string `toml:"preferred_underlays,omitempty"`
+	AFXDP              AFXDP             `toml:"afxdp,omitempty"`
+}
+
+// AFXDP configures the udpip:afxdp underlay. Others ignore it.
+type AFXDP struct {
+	// MaxMemory limits how much memory the whole router uses.
+	MaxMemory MemoryLimit `toml:"max_memory,omitempty"`
+	Neighbor  Neighbor    `toml:"neighbor,omitempty"`
+}
+
+func (cfg *AFXDP) ConfigName() string {
+	return "afxdp"
+}
+
+func (cfg *AFXDP) Sample(dst io.Writer, path config.Path, ctx config.CtxMap) {
+	config.WriteString(dst, afxdpConfigSample)
+}
+
+// MemoryLimit is a number of bytes.
+// 0 stands for "auto": whatever is available when the router starts.
+type MemoryLimit uint64
+
+func (l MemoryLimit) MarshalText() ([]byte, error) {
+	if l == 0 {
+		return []byte("auto"), nil
+	}
+	return []byte(bytesize.Size(l).String()), nil
+}
+
+func (l *MemoryLimit) UnmarshalText(text []byte) error {
+	if string(text) == "auto" {
+		*l = 0
+		return nil
+	}
+	size, err := bytesize.Parse(string(text))
+	if err != nil {
+		return serrors.Wrap(`router.afxdp.max_memory must be "auto" or a size`, err)
+	}
+	if size == 0 {
+		return serrors.New(`router.afxdp.max_memory must not be 0, use "auto" instead`)
+	}
+	*l = MemoryLimit(size)
+	return nil
+}
+
+// Neighbor bounds what the neighbor cache holds while it resolves MAC addresses.
+// Zero values take a default, and CacheMax, ProbeInterval and ProbeAttempts
+// take theirs from the kernel's own neighbor table settings.
+type Neighbor struct {
+	// QueueLen is the number of packets held per unresolved neighbor.
+	// Default 3. RFC 1122 section 2.3.2.2 asks for at least one.
+	QueueLen int `toml:"queue_len,omitempty"`
+	// QueueTotal is the number of packets a link holds across
+	// all of its unresolved neighbors. Default 64.
+	QueueTotal int `toml:"queue_total,omitempty"`
+	// CacheMax is the number of neighbors a link tracks.
+	// Default net.ipv4.neigh.default.gc_thresh3.
+	CacheMax int `toml:"cache_max,omitempty"`
+	// ProbeInterval is the time between probes for an address that has not answered.
+	// Default net.ipv4.neigh.default.retrans_time_ms.
+	ProbeInterval util.DurWrap `toml:"probe_interval,omitempty"`
+	// ProbeAttempts is how often an address is probed before the router drops
+	// what is queued for it. Default net.ipv4.neigh.default.mcast_solicit.
+	ProbeAttempts int `toml:"probe_attempts,omitempty"`
 }
 
 // BFD configuration. Unfortunately cannot be shared with topology.BFD
@@ -149,6 +217,7 @@ func (cfg *RouterConfig) InitDefaults() {
 
 func (cfg *RouterConfig) Sample(dst io.Writer, path config.Path, ctx config.CtxMap) {
 	config.WriteString(dst, routerConfigSample)
+	config.WriteSample(dst, path, ctx, &cfg.AFXDP)
 }
 
 func (cfg *Config) InitDefaults() {

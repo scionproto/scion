@@ -1,5 +1,5 @@
 // Copyright 2023 ETH Zurich
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,6 +18,7 @@ package router
 import (
 	"bytes"
 	"context"
+	"errors"
 	mrand "math/rand/v2"
 	"net"
 	"net/netip"
@@ -97,7 +98,7 @@ func TestReceiver(t *testing.T) {
 	procCh, _ := dp.initQueues(64)
 	initialPoolSize := len(dp.packetPool.pool)
 	dp.setRunning()
-	dp.underlays["udpip"].Start(context.Background(), dp.packetPool, procCh)
+	require.NoError(t, dp.underlays["udpip"].Start(context.Background(), dp.packetPool, procCh))
 	ptrMap := make(map[uintptr]struct{})
 	for i := range 21 {
 		select {
@@ -216,7 +217,7 @@ func TestForwarder(t *testing.T) {
 		rh := addr.HostIP(netip.MustParseAddrPort(r.Addr).Addr())
 		nobfd := control.BFD{Disable: ptr.To(true)}
 		link := control.LinkInfo{
-			Provider: "udpip",
+			Protocol: "udpip",
 			Local:    l,
 			Remote:   r,
 			BFD:      nobfd,
@@ -233,7 +234,7 @@ func TestForwarder(t *testing.T) {
 	extf := dp.interfaces[42]
 	initialPoolSize := len(dp.packetPool.pool)
 	dp.setRunning()
-	dp.underlays["udpip"].Start(context.Background(), dp.packetPool, procQs)
+	require.NoError(t, dp.underlays["udpip"].Start(context.Background(), dp.packetPool, procQs))
 	dstAddr := &net.UDPAddr{IP: net.IP{10, 0, 200, 200}}
 	for i := range 255 {
 		pkt := dp.packetPool.Get()
@@ -275,7 +276,6 @@ func TestForwarder(t *testing.T) {
 
 func TestSlowPathProcessing(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	payload := []byte("actualpayloadbytes")
 
 	// ProcessPacket assumes some pre-conditions:
 	// * The ingress interface has to exist. This mock map is good for the test cases we have.
@@ -301,7 +301,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				assert.NoError(t, spkt.SetDstAddr(addr.MustParseHost("CS")))
 				spkt.DstIA = addr.MustParseIA("1-ff00:0:110")
 				ret := toMsg(t, spkt)
@@ -324,7 +324,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				assert.NoError(t, spkt.SetDstAddr(addr.MustParseHost("CS")))
 				spkt.DstIA = addr.MustParseIA("1-ff00:0:110")
 				ret := toMsg(t, spkt)
@@ -347,7 +347,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				spkt.DstIA = addr.MustParseIA("1-ff00:0:f1")
 				ret := toMsg(t, spkt)
 				return ret
@@ -370,7 +370,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				spkt.RawDstAddr = []byte("invalid")
 				spkt.DstAddrType = 1 // invalid address type
 				ret := toMsg(t, spkt)
@@ -393,7 +393,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				spkt.DstAddrType = slayers.T16Ip
 				spkt.RawDstAddr = []byte{
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 10, 0, 200, 200,
@@ -418,7 +418,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:110"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsg(t, payload, 0)
+				spkt := prepBaseMsg(t, 0)
 				spkt.DstAddrType = slayers.T4Ip
 				spkt.RawDstAddr = []byte{0, 0, 0, 0}
 				ret := toMsg(t, spkt)
@@ -441,7 +441,7 @@ func TestSlowPathProcessing(t *testing.T) {
 					addr.MustParseIA("1-ff00:0:111"), nil, testKey)
 			},
 			mockMsg: func() []byte {
-				spkt := prepBaseMsgHop0Out(t, payload, 0)
+				spkt := prepBaseMsgHop0Out(t, 0)
 				assert.NoError(t,
 					spkt.SetDstAddr(addr.HostIP(netip.AddrFrom4([4]byte{10, 0, 200, 200}))))
 				spkt.SrcAddrType = slayers.T16Ip
@@ -545,6 +545,103 @@ func TestDispatchedPorts(t *testing.T) {
 	assert.Panics(t, func() { d.SetPortRange(1, 2) }, "the link already has its range")
 }
 
+type failingUnderlay struct {
+	Underlay
+	stopped bool
+}
+
+func (*failingUnderlay) NumConnections() int { return 1 }
+func (*failingUnderlay) Headroom() int       { return 0 }
+func (u *failingUnderlay) Stop()             { u.stopped = true }
+
+func (*failingUnderlay) Start(context.Context, PacketPool, []chan *Packet) error {
+	return errors.New("test error")
+}
+
+func TestRunUnderlayFails(t *testing.T) {
+	conf := RunConfig{NumProcessors: 1, NumSlowPathProcessors: 1, BatchSize: 1}
+	d := newDataPlane(conf, false)
+	u := &failingUnderlay{}
+	d.underlays = map[string]Underlay{"test": u}
+	d.numInterfaces = 1
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	assert.ErrorContains(t, d.Run(ctx), "test error")
+	assert.True(t, u.stopped)
+	assert.False(t, d.isRunning())
+}
+
+// namedProvider is an UnderlayProvider that tests tell apart by its name.
+type namedProvider string
+
+func (namedProvider) New(RunConfig) Underlay { return nil }
+
+// TestUnderlayProvider checks that the router uses the preferred underlay,
+// or else the default.
+func TestUnderlayProvider(t *testing.T) {
+	inet := namedProvider("inet")
+	afxdp := namedProvider("afxdp")
+	all := map[string]UnderlayProvider{
+		"udpip":       inet, // The default.
+		"udpip:inet":  inet,
+		"udpip:afxdp": afxdp,
+	}
+	optInOnly := map[string]UnderlayProvider{
+		"udpip:afxdp": afxdp,
+	}
+	testCases := map[string]struct {
+		registered map[string]UnderlayProvider
+		preference map[string]string
+		want       UnderlayProvider // nil if none is found.
+	}{
+		"no preference": {
+			registered: all,
+			want:       inet,
+		},
+		"preference for other protocol": {
+			registered: all,
+			preference: map[string]string{"other": "afxdp"},
+			want:       inet,
+		},
+		"default preferred": {
+			registered: all,
+			preference: map[string]string{"udpip": "inet"},
+			want:       inet,
+		},
+		"opt-in preferred": {
+			registered: all,
+			preference: map[string]string{"udpip": "afxdp"},
+			want:       afxdp,
+		},
+		"unavailable preferred": {
+			registered: all,
+			preference: map[string]string{"udpip": "unknown"},
+			want:       inet,
+		},
+		"only opt-in registered": {
+			registered: optInOnly,
+		},
+		"only opt-in registered and preferred": {
+			registered: optInOnly,
+			preference: map[string]string{"udpip": "afxdp"},
+			want:       afxdp,
+		},
+	}
+
+	// Not parallel, since this replaces the registry that all tests share.
+	saved := underlayProviders
+	t.Cleanup(func() { underlayProviders = saved })
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			underlayProviders = tc.registered
+			got, found := underlayProvider("udpip", tc.preference)
+			assert.Equal(t, tc.want != nil, found)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func toMsg(t *testing.T, spkt *slayers.SCION) []byte {
 	t.Helper()
 	buffer := gopacket.NewSerializeBuffer()
@@ -565,7 +662,7 @@ func computeMAC(t *testing.T, key []byte, info path.InfoField, hf path.HopField)
 }
 
 func serializedBaseMsg(t *testing.T, payload []byte, flowId uint32) []byte {
-	s := prepBaseMsg(t, payload, flowId)
+	s := prepBaseMsg(t, flowId)
 	buffer := gopacket.NewSerializeBuffer()
 	err := gopacket.SerializeLayers(buffer,
 		gopacket.SerializeOptions{FixLengths: true},
@@ -575,7 +672,7 @@ func serializedBaseMsg(t *testing.T, payload []byte, flowId uint32) []byte {
 }
 
 // Prepares a message that is arriving at its last hop, incoming through interface 1.
-func prepBaseMsg(t *testing.T, payload []byte, flowId uint32) *slayers.SCION {
+func prepBaseMsg(t *testing.T, flowId uint32) *slayers.SCION {
 	spkt := &slayers.SCION{
 		Version:      0,
 		TrafficClass: 0xb8,
@@ -613,7 +710,7 @@ func prepBaseMsg(t *testing.T, payload []byte, flowId uint32) *slayers.SCION {
 }
 
 // Prepares a message that is at its first hop and outgoing via interface 1.
-func prepBaseMsgHop0Out(t *testing.T, payload []byte, flowId uint32) *slayers.SCION {
+func prepBaseMsgHop0Out(t *testing.T, flowId uint32) *slayers.SCION {
 	spkt := &slayers.SCION{
 		Version:      0,
 		TrafficClass: 0xb8,

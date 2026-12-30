@@ -1,6 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
-//
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -14,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Placeholder for generated code during lint.
-
-//go:build lint
-
-package ebpf
-
-import "github.com/cilium/ebpf"
-
-func loadPortfilter() (*ebpf.CollectionSpec, error) {
-	return nil, nil
-}
+// Package afxdp provides zero-copy-capable AF_XDP sockets.
+// Interface owns the XDP program and eBPF objects; Socket binds to one RX/TX queue.
+// Sockets can share a UMEM to forward packets without copying them.
+//
+// AF_XDP uses four rings:
+//
+//   - RX: raw packets delivered from the NIC to userspace.
+//   - FQ: UMEM addresses supplied by userspace for RX.
+//   - TX: descriptors sent from userspace to the NIC.
+//   - CQ: completed TX buffers returned by the kernel.
+package afxdp

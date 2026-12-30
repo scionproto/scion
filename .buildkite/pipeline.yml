@@ -154,3 +154,49 @@ steps:
         automatic:
         - exit_status: -1 # Agent was lost
         - exit_status: 255 # Forced agent shutdown
+    - label: "E2E: default :docker: (scion, ping)"
+      command:
+        - echo "--- build"
+        - make build-dev docker-images
+        - echo "--- start topology"
+        - ./scion.sh topology -d --underlay afxdp
+        - ./scion.sh run
+        - tools/await-connectivity
+        - sleep 15
+        - echo "--- run tests"
+        - ./bin/scion_integration -d || ( echo "^^^ +++" && false )
+        - ./bin/end2end_integration -d || ( echo "^^^ +++" && false )
+      plugins: &scion-run-hooks
+        - scionproto/metahook#v0.3.0:
+            pre-command: .buildkite/cleanup-leftovers.sh
+            post-command: |
+              echo "~~~ Shutting down SCION topology"
+              ./scion.sh stop
+            pre-artifact: |
+              if [ -f "gen/scion-dc.yml" ]; then
+                  tools/dc collect_logs scion logs/
+              fi
+              tar -chaf test-out.tar.gz $(ls -d logs traces gen gen-cache) # ls -d to filter missing directories
+            pre-exit: .buildkite/cleanup-leftovers.sh
+      artifact_paths: &scion-run-artifact-paths
+        - test-out.tar.gz
+      timeout_in_minutes: 20
+      key: docker_integration_e2e_default
+      retry: *automatic-retry
+    - label: "E2E: failing links :docker:"
+      command:
+        - echo "--- build"
+        - make build-dev docker-images
+        - echo "--- start topology"
+        - ./scion.sh topology -d -c topology/default-no-peers.topo --underlay afxdp
+        - ./scion.sh run
+        - tools/await-connectivity
+        - sleep 15
+        - echo "--- run tests"
+        - ./bin/end2end_integration -d || ( echo "^^^ +++" && false )
+        - ./tools/integration/revocation_test.sh
+      plugins: *scion-run-hooks
+      artifact_paths: *scion-run-artifact-paths
+      timeout_in_minutes: 15
+      key: docker_integration_e2e_failing_links
+      retry: *automatic-retry

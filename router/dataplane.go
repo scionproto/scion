@@ -1,6 +1,6 @@
 // Copyright 2020 Anapaya Systems
 // Copyright 2023 ETH Zurich
-// Copyright 2025 SCION Association
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -89,16 +89,37 @@ type BatchConn interface {
 }
 
 // underlayProviders is a map of our underlay providers. Each entry associates a name with a
-// NewProviderFn. A new instance of that provider is created by every invocation so multiple
+// descriptor. A new instance of that provider is created by every invocation of New, so multiple
 // dataplane instances can co-exist (as is routinely done by tests).
-var underlayProviders map[string]NewProviderFn
+var underlayProviders map[string]UnderlayProvider
 
-// AddUnderlay registers the named factory function.
-func AddUnderlay(name string, newProvider func(int, int, int) UnderlayProvider) {
+// AddUnderlayProvider registers an underlay implementation.
+// If a provider by the same name is already registered, we keep the new one.
+//
+// Implementations register as "protocol:implementation".
+// The default implementation of a protocol also registers as just "protocol".
+// The router uses other implementations only if the configuration prefers them.
+func AddUnderlayProvider(name string, newProv UnderlayProvider) {
 	if underlayProviders == nil {
-		underlayProviders = make(map[string]NewProviderFn)
+		underlayProviders = make(map[string]UnderlayProvider)
 	}
-	underlayProviders[name] = newProvider
+	underlayProviders[name] = newProv
+}
+
+// underlayProvider returns the implementation that preference names for the protocol if
+// it's registered, and the protocol's default implementation otherwise.
+func underlayProvider(
+	protocol string, preference map[string]string,
+) (UnderlayProvider, bool) {
+	if impl, ok := preference[protocol]; ok {
+		wanted := protocol + ":" + impl
+		if u, found := underlayProviders[wanted]; found {
+			return u, true
+		}
+		log.Info("Preferred underlay not available, using default", "wanted", wanted)
+	}
+	u, found := underlayProviders[protocol]
+	return u, found
 }
 
 type disposition int
@@ -121,13 +142,14 @@ const (
 // size-aligned. We want to fit neatly into cache lines, so we need to fit in 64 bytes. The padding
 // required to occupy exactly 64 bytes depends on the architecture.
 type Packet struct {
-	// The useful part of the raw packet at a point in time (i.e. a slice of the full buffer).  It
-	// can be any portion of the full buffer; not necessarily the start. This code maintains the
+	// The useful part of the raw packet at a point in time (i.e. a slice of the full buffer).
+	// It can be any portion of the full buffer; not necessarily the start. This code maintains the
 	// invariant that RawPacket always represents the portion of a packet that immediately follows
 	// any underlay provider header. See also dataplane.underlayHeadroom.
 	RawPacket []byte
-	// The entire packet buffer. We don't need it as a slice; we know its size.
-	buffer *[bufSize]byte
+	// The start of the packet buffer. The end is where the capacity of RawPacket ends.
+	// See wholeBuffer.
+	buffer *byte
 	// The source address during ingest and the destination during forwarding. We never need both
 	// src and dst at the same time. The real type is only known to underlay provider that sets it.
 	RemoteAddr unsafe.Pointer
@@ -139,9 +161,12 @@ type Packet struct {
 	egress uint16
 	// The type of traffic. This is used for metrics at the forwarding stage, but is most
 	// economically determined at the processing stage. So store it here. It's 2 bytes long.
-	trafficType trafficType
-	// Pad to 64 bytes. For 64bit arch, add 1 byte. For 32bit arch, add 29 bytes.
-	_ [1 + is32bit*28]byte
+	TrafficType trafficType
+	// Pad to 64 bytes. For 32bit arch, add 28 bytes. This can't be the last field:
+	// on 64bit arch, Go would pad the trailing zero-size array.
+	_ [is32bit * 28]byte
+	// The FramePool that owns the buffer, or 0 if it's one of the router's own.
+	framePool uint8
 }
 
 // Keep this 4 bytes long. See comment for packet.
@@ -158,41 +183,68 @@ const (
 )
 
 // initPacket configures the given blank packet (and returns it, for convenience).
-func (p *Packet) init(buffer *[bufSize]byte) *Packet {
-	p.buffer = buffer
-	p.RawPacket = p.buffer[:]
+func (p *Packet) init(buffer []byte) *Packet {
+	p.buffer = &buffer[0]
+	p.RawPacket = buffer
 	return p
+}
+
+// wholeBuffer returns the entire packet buffer, wherever RawPacket starts.
+func (p *Packet) wholeBuffer() []byte {
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(p.RawPacket))) -
+		uintptr(unsafe.Pointer(p.buffer))
+	return unsafe.Slice(p.buffer, int(start)+cap(p.RawPacket))
 }
 
 // reset() makes the packet ready to receive a new underlay message. We adjust the RawPacket slice
 // relative to the buffer, so there's enough headroom for any underlay headers.
 func (p *Packet) reset(headroom int) {
 	*p = Packet{
-		buffer:    p.buffer,            // keep the buffer
-		RawPacket: p.buffer[headroom:], // restore the full packet capacity (minus headroom).
+		buffer:    p.buffer, // keep the buffer
+		framePool: p.framePool,
+		// restore the full packet capacity (minus headroom).
+		RawPacket: p.wholeBuffer()[headroom:],
 	}
 	// Everything else is reset to zero value.
 }
 
-// WithHeader returns the a slice of the underlying packet buffer that represents the same bytes as
-// p.rawPacket[:] plus the n prededing bytes. This slice is meant to be used when receiving a raw
-// packet with an n bytes header, such that the payload is exactly at p.rawPacket[0:]. p.RawPacket
+// WithHeader returns a slice of the underlying packet buffer that represents the same bytes as
+// p.RawPacket[:] plus the n preceding bytes. This slice is meant to be used when receiving a raw
+// packet with an n bytes header, such that the payload is exactly at p.RawPacket[0:]. p.RawPacket
 // is *not* modified. This method panics if n is greater than the available headroom in the packet
 // buffer.
 func (p *Packet) WithHeader(n int) []byte {
-	headroom := len(p.buffer) - cap(p.RawPacket) - n
+	buffer := p.wholeBuffer()
+	start := len(buffer) - cap(p.RawPacket) // Where RawPacket starts in the buffer
+	end := start + len(p.RawPacket)         // Where RawPacket ends in the buffer
 
-	// A negative value is a panicable offense.
-	return p.buffer[headroom:]
+	// n>start is a panicable offense.
+	return buffer[start-n : end]
+}
+
+// HeadBytes returns a slice of bytes of the requested size borrowed from the head of the packet
+// buffer. This space can be used safely by an underlay to store data on ingest and retrieve it on
+// egress; should the same underlay perform both operations. The data is protected against
+// overwrites provided that the value of n is counted in the underlay's headroom requirements.
+func (p *Packet) HeadBytes(n int) []byte {
+	return p.wholeBuffer()[0:n]
+}
+
+// FramePoolID returns the ID of the [FramePool] that owns the packet's buffer,
+// or 0 if it's one of the router's own.
+func (p *Packet) FramePoolID() uint8 {
+	return p.framePool
 }
 
 // PacketPool allocates and resets packets. There is one packet pool per instance of the dataplane,
 // shared between all its underlay instances. This structure can be shared by copying (and doing so
-// is more efficient) because headroom is never changed after construction and channel is a
-// reference type.
+// is more efficient) because headroom is never changed after construction and the other fields are
+// reference types.
 type PacketPool struct {
 	pool     chan *Packet
 	headroom int
+	// For packets in the memory of an underlay. See NewFramePool.
+	framePools *framePools
 }
 
 // Get fetches a packet from the pool and returns it initialized with the proper headroom. That is,
@@ -206,22 +258,40 @@ func (p *PacketPool) Get() *Packet {
 	return pkt
 }
 
-// Put returns the given packet to the pool.
+// Put returns the given packet to the pool that it came from, which may be a [FramePool].
 func (p *PacketPool) Put(pkt *Packet) {
+	if pkt.framePool != 0 {
+		p.framePools.byID[pkt.framePool].put(pkt)
+		return
+	}
 	p.pool <- pkt
+}
+
+// ResetPacket resets the packet as if it had been obtained from Get.
+func (p *PacketPool) ResetPacket(pkt *Packet) {
+	pkt.reset(p.headroom)
+}
+
+// Memory returns how many bytes the pool's own buffers take up.
+func (p *PacketPool) Memory() uint64 {
+	return uint64(cap(p.pool)) * bufSize
 }
 
 // makePacketPool creates a packetpool of size poolSize, that configures packet buffers with the
 // given headroom. The pool is initially empty. Packets must be added separately.
 func makePacketPool(poolSize, headroom int) PacketPool {
-	return PacketPool{pool: make(chan *Packet, poolSize), headroom: headroom}
+	return PacketPool{
+		pool:       make(chan *Packet, poolSize),
+		headroom:   headroom,
+		framePools: new(framePools),
+	}
 }
 
 // DataPlane contains a SCION Border Router's forwarding logic. It reads packets
 // from multiple sockets, performs routing, and sends them to their destinations
 // (after updating the path, if that is needed).
 type dataPlane struct {
-	underlays           map[string]UnderlayProvider
+	underlays           map[string]Underlay
 	interfaces          [math.MaxUint16 + 1]Link
 	numInterfaces       int
 	linkTypes           [math.MaxUint16 + 1]topology.LinkType
@@ -238,14 +308,15 @@ type dataPlane struct {
 	ExperimentalSCMPAuthentication bool
 	RunConfig                      RunConfig
 
-	// The pool that stores all the packet buffers as described in the design document. See
-	// https://github.com/scionproto/scion/blob/master/doc/dev/design/BorderRouter.rst
-	// To avoid garbage collection, most the meta-data that is produced during the processing of a
-	// packet is kept in a data structure (packet struct) that is pooled and recycled along with
+	// The pool that stores all the packet buffers as described in the [design] document. To avoid
+	// garbage collection, most metadata that is produced during the processing of a packet is
+	// kept in a data structure (packet struct) that is pooled and recycled along with the
 	// corresponding packet buffer. The packet struct refers permanently to the packet buffer. The
 	// packet structure is fetched from the pool passed-around through the various channels and
 	// returned to the pool. To reduce the cost of copying, the packet structure is passed by
 	// reference.
+	//
+	// [design]: https://github.com/scionproto/scion/blob/master/doc/dev/design/BorderRouter.rst
 	packetPool PacketPool
 
 	// underlayHeadRoom is the minimum headroom that must be reserved at the front of every packet
@@ -312,21 +383,20 @@ func newDataPlane(runConfig RunConfig, authSCMP bool) *dataPlane {
 	return &x
 }
 
-// makeDataPlane returns a zero-valued data plane structure. This is the same as newDataPlane
-// but returns by value to facilitate the initialization of composed structs without an temporary
-// copy.
+// makeDataPlane returns a zero-valued data plane structure.
+// This is the same as newDataPlane but returns by value to facilitate the
+// initialization of composed structs without a temporary copy.
 func makeDataPlane(runConfig RunConfig, authSCMP bool) dataPlane {
 	// So many tests need the udpip underlay provider instantiated early that we do it here rather
-	// than in AddInternalInterface. Currently there can be no dataplane without the udpip provider,
+	// than in AddInternalInterface. Currently there can be no dataplane without a udpip provider,
 	// therefore not having a registered factory for it is a panicable offsense. We have no plan B.
-
+	udpip, exists := underlayProvider("udpip", runConfig.PreferredUnderlays)
+	if !exists {
+		panic("No udpip underlay implementation available")
+	}
 	return dataPlane{
-		underlays: map[string]UnderlayProvider{
-			"udpip": underlayProviders["udpip"](
-				runConfig.BatchSize,
-				runConfig.SendBufferSize,
-				runConfig.ReceiveBufferSize,
-			),
+		underlays: map[string]Underlay{
+			"udpip": udpip.New(runConfig),
 		},
 		Metrics:                        metrics,
 		ExperimentalSCMPAuthentication: authSCMP,
@@ -425,7 +495,7 @@ func (d *dataPlane) SetPortRange(start, end uint16) {
 // called on a not yet running dataplane. Note that localHost is a SCION host address. It currently
 // mirrors localAddr, which is the address on the local underlay network, but that could change
 // in the future. This is not the router's decision.
-func (d *dataPlane) AddInternalInterface(localHost addr.Host, provider, localAddr string) error {
+func (d *dataPlane) AddInternalInterface(localHost addr.Host, protocol, localAddr string) error {
 	d.mtx.Lock()
 	defer d.mtx.Unlock()
 	if d.isRunning() {
@@ -437,9 +507,9 @@ func (d *dataPlane) AddInternalInterface(localHost addr.Host, provider, localAdd
 
 	// The internal network underlay is instantiated at construction to simplify some tests. Things
 	// would become a lot more complicated if we ever supported multiple internal underlays.
-	internalUnderlay := d.underlays[provider]
+	internalUnderlay := d.underlays[protocol]
 	if internalUnderlay == nil {
-		return serrors.JoinNoStack(errNoSuchUnderlay, nil, "provider", provider)
+		return serrors.JoinNoStack(errNoSuchUnderlay, nil, "protocol", protocol)
 	}
 	internalUnderlay.SetDispatchPorts(
 		d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
@@ -456,8 +526,8 @@ func (d *dataPlane) AddInternalInterface(localHost addr.Host, provider, localAdd
 }
 
 // AddExternalInterface adds the inter AS connection for the given interface ID.
-// If a connection for the given ID is already set this method will return an
-// error. This can only be called on a not yet running dataplane.
+// If a connection for the given ID is already set this method will return an error.
+// This can only be called on a not yet running dataplane.
 func (d *dataPlane) AddExternalInterface(
 	ifID uint16, link control.LinkInfo, localHost, remoteHost addr.Host,
 ) error {
@@ -478,18 +548,15 @@ func (d *dataPlane) AddExternalInterface(
 		return errEmptyValue
 	}
 
-	underlay, instantiated := d.underlays[link.Provider]
+	underlay, instantiated := d.underlays[link.Protocol]
 	if !instantiated {
-		underlayProvider, exists := underlayProviders[link.Provider]
+		underlayProvider, exists := underlayProvider(link.Protocol, d.RunConfig.PreferredUnderlays)
 		if !exists {
-			panic(fmt.Sprintf("no provider for underlay: %q", link.Provider))
+			panic(fmt.Sprintf("no provider for underlay protocol: %q", link.Protocol))
 		}
-		underlay = underlayProvider(
-			d.RunConfig.BatchSize,
-			d.RunConfig.SendBufferSize,
-			d.RunConfig.ReceiveBufferSize,
-		)
-		d.underlays[link.Provider] = underlay
+		underlay = underlayProvider.New(d.RunConfig)
+		underlay.SetDispatchPorts(d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
+		d.underlays[link.Protocol] = underlay
 	}
 	d.linkTypes[ifID] = link.LinkTo
 
@@ -499,6 +566,7 @@ func (d *dataPlane) AddExternalInterface(
 		bfd,
 		link.Local.Addr,
 		link.Remote.Addr,
+		link.Options,
 		ifID,
 		iMetrics)
 	if err != nil {
@@ -624,28 +692,25 @@ func (d *dataPlane) AddNextHop(
 	if link.Remote.Addr == "" {
 		return errEmptyValue
 	}
-	underlay, instantiated := d.underlays[link.Provider]
+	underlay, instantiated := d.underlays[link.Protocol]
 	if !instantiated {
-		underlayProvider, exists := underlayProviders[link.Provider]
+		underlayProvider, exists := underlayProvider(link.Protocol, d.RunConfig.PreferredUnderlays)
 		if !exists {
-			panic(fmt.Sprintf("no provider for underlay: %q", link.Provider))
+			panic(fmt.Sprintf("no provider for underlay protocol: %q", link.Protocol))
 		}
-		underlay = underlayProvider(
-			d.RunConfig.BatchSize,
-			d.RunConfig.SendBufferSize,
-			d.RunConfig.ReceiveBufferSize,
-		)
-		d.underlays[link.Provider] = underlay
+		underlay = underlayProvider.New(d.RunConfig)
+		underlay.SetDispatchPorts(d.dispatchedPortStart, d.dispatchedPortEnd, topology.EndhostPort)
+		d.underlays[link.Protocol] = underlay
 	}
 	d.linkTypes[ifID] = link.LinkTo
 
 	// Note that a link to the same sibling router might already exist. If so, it will be
-	// returned instead of creating a new one. As a result, the bfd session and metrics will be
-	// ignored and simply garbage collected.
+	// returned instead of creating a new one. As a result,
+	// the bfd session and metrics will be ignored and simply garbage collected.
 	iMetrics := newInterfaceMetrics(
 		d.Metrics, ifID, d.localIA, link.Remote.Addr, d.neighborIAs[ifID])
 	lk, err := underlay.NewSiblingLink(
-		d.RunConfig.BatchSize, bfd, link.Local.Addr, link.Remote.Addr, iMetrics)
+		d.RunConfig.BatchSize, bfd, link.Local.Addr, link.Remote.Addr, link.Options, iMetrics)
 	if err != nil {
 		return err
 	}
@@ -687,6 +752,26 @@ type RunConfig struct {
 	BatchSize             int
 	ReceiveBufferSize     int
 	SendBufferSize        int
+	PreferredUnderlays    map[string]string
+	AFXDP                 AFXDPConfig
+}
+
+// AFXDPConfig configures the udpip:afxdp underlay. Others ignore it.
+type AFXDPConfig struct {
+	// MaxMemory is the most memory to use in bytes. 0 means all that's available.
+	MaxMemory uint64
+	// Neighbor bounds what the underlay holds while it resolves MAC addresses.
+	Neighbor NeighborConfig
+}
+
+// NeighborConfig bounds an underlay's neighbor cache. Zero values mean the
+// underlay picks a default. [config.Neighbor] documents each field and its default.
+type NeighborConfig struct {
+	QueueLen      int
+	QueueTotal    int
+	CacheMax      int
+	ProbeInterval time.Duration
+	ProbeAttempts int
 }
 
 func (d *dataPlane) Run(ctx context.Context) error {
@@ -716,8 +801,12 @@ func (d *dataPlane) Run(ctx context.Context) error {
 	d.initPacketPool(processorQueueSize)
 	procQs, slowQs := d.initQueues(processorQueueSize)
 	d.setRunning()
-	for _, u := range d.underlays {
-		u.Start(ctx, d.packetPool, procQs)
+	for name, u := range d.underlays {
+		if err := u.Start(ctx, d.packetPool, procQs); err != nil {
+			d.mtx.Unlock()
+			d.Shutdown()
+			return serrors.Wrap("starting underlay", err, "underlay", name)
+		}
 	}
 	for i := range d.RunConfig.NumProcessors {
 		go func(i int) {
@@ -764,7 +853,7 @@ func (d *dataPlane) initPacketPool(processorQueueSize int) {
 	pktBuffers := make([][bufSize]byte, poolSize)
 	pktStructs := make([]Packet, poolSize)
 	for i := range poolSize {
-		d.packetPool.Put(pktStructs[i].init(&pktBuffers[i]))
+		d.packetPool.Put(pktStructs[i].init(pktBuffers[i][:]))
 	}
 }
 
@@ -826,10 +915,7 @@ func (d *dataPlane) runProcessor(id int, q <-chan *Packet, slowQ chan<- *Packet)
 			metrics[sc].DroppedPacketsInvalid.Inc()
 			continue
 		}
-		if !fwLink.Send(p) {
-			d.packetPool.Put(p)
-			metrics[sc].DroppedPacketsBusyForwarder.Inc()
-		}
+		fwLink.Send(p)
 	}
 }
 
@@ -859,9 +945,7 @@ func (d *dataPlane) runSlowPathProcessor(id int, q <-chan *Packet) {
 			d.packetPool.Put(p)
 			continue
 		}
-		if !egressLink.Send(p) {
-			d.packetPool.Put(p)
-		}
+		egressLink.Send(p)
 	}
 }
 
@@ -920,6 +1004,10 @@ func (p *slowPathPacketProcessor) processPacket(pkt *Packet) error {
 	if err != nil {
 		return err
 	}
+
+	// From here on, this is a slow-path packet rather than an incoming one.
+	// [slowPathPacketProcessor.packSCMP] relabels the replies it builds as [ttOther].
+	pkt.TrafficType = ttSlowPath
 	pathType := p.scionLayer.PathType
 	switch pathType {
 	case scion.PathType:
@@ -984,10 +1072,10 @@ func newPacketProcessor(d *dataPlane) *scionPacketProcessor {
 	return p
 }
 
-func (p *scionPacketProcessor) reset() error {
+func (p *scionPacketProcessor) reset() {
 	p.pkt = nil
 	p.ingressFromLink = 0
-	// p.scionLayer // cannot easily be reset
+	// p.scionLayer // cannot easily be reset but no need (so far).
 	p.path = nil
 	p.hopField = path.HopField{}
 	p.infoField = path.InfoField{}
@@ -999,7 +1087,6 @@ func (p *scionPacketProcessor) reset() error {
 	p.hbhLayer = slayers.HopByHopExtnSkipper{}
 	// Reset e2e layer
 	p.e2eLayer = slayers.EndToEndExtnSkipper{}
-	return nil
 }
 
 // Convenience function to log an error and return the pDiscard disposition.
@@ -1010,9 +1097,7 @@ func errorDiscard(ctx ...any) disposition {
 }
 
 func (p *scionPacketProcessor) processPkt(pkt *Packet) disposition {
-	if err := p.reset(); err != nil {
-		return errorDiscard("error", err)
-	}
+	p.reset()
 	p.pkt = pkt
 	p.ingressFromLink = pkt.Link.IfID()
 
@@ -1175,7 +1260,7 @@ func (p *slowPathPacketProcessor) packSCMP(
 
 	// We're about to send a packet that has little to do with the one we received.
 	// The original traffic type, if one had been set, no-longer applies.
-	p.pkt.trafficType = ttOther
+	p.pkt.TrafficType = ttOther
 
 	// The packet does not need any addressing: the slowpath processor always sends the packet back
 	// on the link that delivered it (p.pkt.link). In case the link is an unconnected one, it did
@@ -1285,19 +1370,22 @@ func (p *scionPacketProcessor) validateSrcDstIA() disposition {
 	srcIsLocal := (p.scionLayer.SrcIA == p.d.localIA)
 	dstIsLocal := (p.scionLayer.DstIA == p.d.localIA)
 	if p.ingressFromLink == 0 {
-		// Outbound
+		// Ingested via internal or sibling link. Therefore may only go to a different AS.
 		// Only check SrcIA if first hop, for transit this already checked by ingress router.
 		// Note: SCMP error messages triggered by the sibling router may use paths that
 		// don't start with the first hop.
 		if p.path.IsFirstHop() && !srcIsLocal {
+			// This is absurd; gross error or forgery attempt.
 			return p.respInvalidSrcIA()
 		}
 		if dstIsLocal {
+			// That would be hairpin; not allowed.
 			return p.respInvalidDstIA()
 		}
 	} else {
-		// Inbound
+		// In via external Link (may only be local dst or transit).
 		if srcIsLocal {
+			// Absurd: path can't contain its starting point more than once.
 			return p.respInvalidSrcIA()
 		}
 		if p.path.IsLastHop() != dstIsLocal {
@@ -1753,7 +1841,7 @@ func (p *scionPacketProcessor) process() disposition {
 		if disp != pForward {
 			return disp
 		}
-		p.pkt.trafficType = ttIn
+		p.pkt.TrafficType = ttIn
 		return pForward
 	}
 
@@ -1813,13 +1901,13 @@ func (p *scionPacketProcessor) process() disposition {
 			// Therefore it is BRTransit
 			tt = ttBrTransit
 		}
-		p.pkt.trafficType = tt
+		p.pkt.TrafficType = tt
 		return pForward
 	}
 
 	// ASTransit in: pkt leaving this AS through another BR.
 	// We already know the egressID is valid. The packet can go straight to forwarding.
-	p.pkt.trafficType = ttInTransit
+	p.pkt.TrafficType = ttInTransit
 	return pForward
 }
 
@@ -2075,7 +2163,7 @@ func updateSCIONLayer(rawPkt []byte, s slayers.SCION) error {
 	payloadOffset := len(rawPkt) - len(s.LayerPayload())
 
 	// Prepends must go just before payload. (and any Append will wreck it)
-	serBuf := newSerializeProxyStart(rawPkt, payloadOffset)
+	serBuf := NewSerializeProxyStart(rawPkt, payloadOffset)
 	return s.SerializeTo(&serBuf, gopacket.SerializeOptions{})
 }
 
@@ -2168,7 +2256,7 @@ func (b *bfdSend) Send(bfd *layers.BFD) error {
 
 	p := b.dataPlane.packetPool.Get()
 
-	serBuf := newSerializeProxy(p.RawPacket) // set for prepend-only by default. Perfect here.
+	serBuf := NewSerializeProxy(p.RawPacket) // set for prepend-only by default. Perfect here.
 
 	// serialized bytes lend directly into p.RawPacket (aligned at the end).
 	err := gopacket.SerializeLayers(&serBuf, gopacket.SerializeOptions{FixLengths: true},
@@ -2185,12 +2273,12 @@ func (b *bfdSend) Send(bfd *layers.BFD) error {
 	// the forwarding queue is an serious internal error. Let that panic.
 	fwLink := b.dataPlane.interfaces[b.ifID]
 
-	if !fwLink.Send(p) {
-		// We do not care if some BFD packets get bounced under high load. If it becomes a problem,
-		// the solution is do use BFD's demand-mode. To be considered in a future refactoring.
-		b.dataPlane.packetPool.Put(p)
-	}
-	return err
+	// We do not care if some BFD packets get bounced under high load. If it becomes a problem,
+	// the solution is to use BFD's demand-mode. To be considered in a future refactoring.
+	// TODO(jiceatscion): [Link.Send] counts a dropped BFD packet as a busy_forwarder drop.
+	// Exclude BFD packets from that count.
+	fwLink.Send(p)
+	return nil
 }
 
 func (p *slowPathPacketProcessor) prepareSCMP(
@@ -2307,9 +2395,10 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 		// There is headroom built into the packet buffer so we can wrap the whole packet into a new
 		// one without copying it. We need to reclaim that headroom so we can prepend. We can figure
 		// the current headroom, even if it was changed, by comparing the capacity of the slice with
-		// our constant buffer size.
+		// the buffer size. Frames of a [FramePool] may be smaller than ours, but fit any SCMP.
+		buffer := p.pkt.wholeBuffer()
 		quoteLen := len(p.pkt.RawPacket)
-		headroom := len(p.pkt.buffer) - cap(p.pkt.RawPacket)
+		headroom := len(buffer) - cap(p.pkt.RawPacket)
 		hdrLen := slayers.CmnHdrLen + scionL.AddrHdrLen() + scionL.Path.Len() +
 			slayers.ScmpHeaderSize(scmpH.TypeCode.Type())
 
@@ -2328,7 +2417,7 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 		if hdrLen+p.d.underlayHeadroom > headroom {
 			// Not enough headroom. Pack at end.
 			quote := p.pkt.RawPacket[:quoteLen]
-			serBuf = newSerializeProxy(p.pkt.RawPacket)
+			serBuf = NewSerializeProxy(p.pkt.RawPacket)
 			err = gopacket.SerializeLayers(&serBuf, sopts, &scmpH, scmpP, gopacket.Payload(quote))
 			if err != nil {
 				return serrors.JoinNoStack(
@@ -2336,10 +2425,10 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 			}
 		} else {
 			// Serialize in front of the quoted packet. The quoted packet must be included in the
-			// serialize buffer before we pack the SCMP header in from of it. AppendBytes will do
-			// that; it exposes the underlying buffer but doesn't modify it.
-			p.pkt.RawPacket = p.pkt.buffer[0:(quoteLen + headroom)]
-			serBuf = newSerializeProxyStart(p.pkt.RawPacket, headroom)
+			// serialize buffer before we pack the SCMP header in front of it.
+			// AppendBytes will do that; it exposes the underlying buffer but doesn't modify it.
+			p.pkt.RawPacket = buffer[0:(quoteLen + headroom)]
+			serBuf = NewSerializeProxyStart(p.pkt.RawPacket, headroom)
 			_, _ = serBuf.AppendBytes(quoteLen) // Implementation never fails.
 			err = scmpP.SerializeTo(&serBuf, sopts)
 			if err != nil {
@@ -2355,7 +2444,7 @@ func (p *slowPathPacketProcessor) prepareSCMP(
 	} else {
 		// We do not need to preserve the packet. Just pack our headers at the end of the buffer.
 		// (this is what serializeProxy does by default).
-		serBuf = newSerializeProxy(p.pkt.RawPacket)
+		serBuf = NewSerializeProxy(p.pkt.RawPacket)
 		err = gopacket.SerializeLayers(&serBuf, sopts, &scmpH, scmpP)
 		if err != nil {
 			return serrors.JoinNoStack(errCannotRoute, err, "details", "serializing SCMP message")

@@ -36,3 +36,12 @@ num_slow_processors = 1
 # (default 256)
 batch_size = 256
 `
+
+const afxdpConfigSample = `
+# The most memory to use, as a string with a unit, e.g. "300MB" or "1.5GiB".
+# Units are B, kB, MB, GB, TB, KiB, MiB, GiB and TiB.
+# "auto" means use as much as needed and available.
+# With more memory, fewer packets have to be copied.
+# (default "auto")
+max_memory = "auto"
+`
