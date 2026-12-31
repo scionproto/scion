@@ -17,6 +17,7 @@ package dbtest
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -107,8 +108,11 @@ func testTRC(t *testing.T, db trust.DB, cfg Config) {
 			trcCopy.TRC.Raw = append([]byte{}, trc.TRC.Raw...)
 			trcCopy.TRC.Raw[0] = trcCopy.TRC.Raw[0] ^ 0xFF
 			in, err := db.InsertTRC(ctx, trcCopy)
-			assert.Error(t, err)
+			assert.True(t, errors.Is(err, trust.ErrTRCConflict), "got: %v", err)
 			assert.False(t, in)
+			stored, err := db.SignedTRC(ctx, trc.TRC.ID)
+			assert.NoError(t, err)
+			assert.Equal(t, trc, stored)
 		})
 	})
 	t.Run("SignedTRC", func(t *testing.T) {

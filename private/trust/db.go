@@ -21,8 +21,13 @@ import (
 	"fmt"
 
 	"github.com/scionproto/scion/pkg/addr"
+	"github.com/scionproto/scion/pkg/private/serrors"
 	"github.com/scionproto/scion/pkg/scrypto/cppki"
 )
+
+// ErrTRCConflict indicates that a TRC cannot be inserted because the DB already
+// contains a TRC with the same ID, but with different contents.
+var ErrTRCConflict = serrors.New("different TRC with same ID already exists")
 
 // ChainQuery identifies a set of chains that need to be looked up.
 type ChainQuery struct {
@@ -63,6 +68,7 @@ type DB interface {
 	// SignedTRC looks up the TRC identified by the id.
 	SignedTRC(ctx context.Context, id cppki.TRCID) (cppki.SignedTRC, error)
 	// InsertTRC inserts the given TRC. Returns true if the TRC was not yet in
-	// the DB.
+	// the DB. If the DB contains a different TRC with the same ID, the DB is not
+	// changed and the returned error matches ErrTRCConflict.
 	InsertTRC(ctx context.Context, trc cppki.SignedTRC) (bool, error)
 }

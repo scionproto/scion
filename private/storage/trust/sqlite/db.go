@@ -15,6 +15,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
@@ -108,17 +109,16 @@ func (e *executor) SignedTRC(ctx context.Context, id cppki.TRCID) (cppki.SignedT
 
 func (e *executor) InsertTRC(ctx context.Context, trc cppki.SignedTRC) (bool, error) {
 	sqlQuery := `INSERT INTO trcs (isd_id, base, serial, fingerprint, trc)
-				 SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (
-					 SELECT 1 FROM trcs
-					 WHERE isd_id=$1 AND base=$2 AND serial=$3 AND fingerprint=$4
-				 )`
+				 VALUES ($1, $2, $3, $4, $5)
+				 ON CONFLICT DO NOTHING`
+	fingerprint := trcFingerprint(trc)
 	var inserted bool
 	err := db.DoInTx(ctx, e.write, func(ctx context.Context, tx *sql.Tx) error {
 		r, err := tx.ExecContext(ctx, sqlQuery,
 			trc.TRC.ID.ISD,
 			trc.TRC.ID.Base,
 			trc.TRC.ID.Serial,
-			trcFingerprint(trc),
+			fingerprint,
 			trc.Raw,
 		)
 		if err != nil {
@@ -128,7 +128,25 @@ func (e *executor) InsertTRC(ctx context.Context, trc cppki.SignedTRC) (bool, er
 		if err != nil {
 			return serrors.JoinNoStack(db.ErrWriteFailed, err)
 		}
-		inserted = ar > 0
+		if ar > 0 {
+			inserted = true
+			return nil
+		}
+		var existing []byte
+		err = tx.QueryRowContext(ctx,
+			`SELECT fingerprint FROM trcs WHERE isd_id=$1 AND base=$2 AND serial=$3`,
+			trc.TRC.ID.ISD, trc.TRC.ID.Base, trc.TRC.ID.Serial,
+		).Scan(&existing)
+		if err != nil {
+			return serrors.JoinNoStack(db.ErrReadFailed, err)
+		}
+		if !bytes.Equal(existing, fingerprint) {
+			return serrors.JoinNoStack(db.ErrWriteFailed, trust.ErrTRCConflict,
+				"id", trc.TRC.ID,
+				"existing_fingerprint", fmt.Sprintf("%x", existing),
+				"new_fingerprint", fmt.Sprintf("%x", fingerprint),
+			)
+		}
 		return nil
 	})
 	if err != nil {
