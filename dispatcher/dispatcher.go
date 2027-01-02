@@ -1,4 +1,5 @@
 // Copyright 2023 ETH Zurich
+// Copyright 2026 SCION Association
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -164,6 +165,10 @@ func (s *Server) processMsgNextHop(
 	err := s.parser.DecodeLayers(buf, &s.decoded)
 	if err != nil {
 		log.Error("Decoding layers", "err", err)
+		return nil, netip.AddrPort{}, nil
+	}
+	if a := len(buf) - len(s.scionLayer.Contents); int(s.scionLayer.PayloadLen) != a {
+		log.Error("Bad packet size", "header", s.scionLayer.PayloadLen, "actual", a)
 		return nil, netip.AddrPort{}, nil
 	}
 	if len(s.decoded) < 2 {
